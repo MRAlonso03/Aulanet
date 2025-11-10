@@ -1,67 +1,93 @@
-const express = require('express');
-const router = express.Router();
-const { Pool } = require('pg');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
+import express from 'express';
+import pool from '../database/db.js';
+import bcrypt from 'bcryptjs'; // Cambiado a bcryptjs
+import jwt from 'jsonwebtoken';
 
-const pool = new Pool({
-  user: process.env.DB_USER || 'postgres',
-  host: process.env.DB_HOST || 'localhost',
-  database: process.env.DB_NAME || 'aulanet',
-  password: process.env.DB_PASSWORD || 'password',
-  port: process.env.DB_PORT || 5432,
+const router = express.Router();
+
+// Middleware para log de requests
+router.use((req, res, next) => {
+  console.log('📨 Request recibido:', {
+    method: req.method,
+    path: req.path,
+    body: req.body,
+    headers: req.headers['content-type']
+  });
+  next();
 });
 
-// Login
+// Ruta de login
 router.post('/login', async (req, res) => {
   try {
+    console.log('🔐 Intento de login - Body recibido:', req.body);
+    
     const { email, password } = req.body;
 
     // Buscar usuario
+    console.log('🔍 Buscando usuario:', email);
     const result = await pool.query(
       'SELECT * FROM escuela.usuarios WHERE email = $1',
       [email]
     );
 
+    console.log('🔍 Usuario encontrado:', result.rows.length, 'resultados');
+
     if (result.rows.length === 0) {
-      return res.status(401).json({ error: 'Credenciales incorrectas' });
+      console.log('❌ Usuario no encontrado');
+      return res.status(401).json({
+        success: false,
+        error: 'Credenciales inválidas'
+      });
     }
 
     const user = result.rows[0];
+    console.log('🔑 Comparando contraseña para usuario:', user.email);
+    console.log('🔑 Hash en BD:', user.password_hash);
+    console.log('🔑 Password recibido:', password);
+    
+    // Verificar contraseña
+    const isPasswordValid = await bcrypt.compare(password, user.password_hash);
+    console.log('✅ Contraseña válida:', isPasswordValid);
 
-    // Verificar contraseña (en producción usar bcrypt)
-    // const validPassword = await bcrypt.compare(password, user.password_hash);
-    const validPassword = password === 'password123'; // Demo
-
-    if (!validPassword) {
-      return res.status(401).json({ error: 'Credenciales incorrectas' });
+    if (!isPasswordValid) {
+      console.log('❌ Contraseña inválida');
+      return res.status(401).json({
+        success: false,
+        error: 'Credenciales inválidas'
+      });
     }
 
-    // Generar token
+    console.log('✅ Login exitoso para:', user.email);
+
+    // Generar token JWT
     const token = jwt.sign(
       { 
-        usuario_id: user.usuario_id, 
+        userId: user.usuario_id, 
         email: user.email,
-        rol: user.rol 
+        role: user.rol 
       },
-      process.env.JWT_SECRET || 'fallback_secret',
+      process.env.JWT_SECRET || 'fallback-secret',
       { expiresIn: '24h' }
     );
 
     res.json({
+      success: true,
+      token,
       user: {
-        usuario_id: user.usuario_id,
+        id: user.usuario_id,
         nombre: user.nombre,
         email: user.email,
         rol: user.rol
-      },
-      token
+      }
     });
 
   } catch (error) {
-    console.error('Error en login:', error);
-    res.status(500).json({ error: 'Error interno del servidor' });
+    console.error('❌ Error en login:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Error interno del servidor'
+    });
   }
 });
 
-module.exports = router;
+export default router;

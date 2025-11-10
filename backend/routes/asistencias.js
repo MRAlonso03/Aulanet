@@ -1,14 +1,7 @@
-const express = require('express');
-const router = express.Router();
-const { Pool } = require('pg');
+import express from "express";
+import pool from "../database/db.js";
 
-const pool = new Pool({
-  user: 'postgres',
-  host: 'localhost',
-  database: 'aulanet',
-  password: 'password',
-  port: 5432,
-});
+const router = express.Router();
 
 // GET /api/asistencias/clase/:id - Obtener asistencias por clase y fecha
 router.get('/clase/:claseId', async (req, res) => {
@@ -17,16 +10,22 @@ router.get('/clase/:claseId', async (req, res) => {
     const { fecha } = req.query;
 
     const result = await pool.query(`
-      SELECT 
+      SELECT
+        a.asistencia_id, 
         a.inscripcion_id,
         a.estado,
-        a.observaciones
+        a.observaciones,
+        u.nombre as alumno_nombre
       FROM escuela.asistencias a
       JOIN escuela.inscripciones i ON i.inscripcion_id = a.inscripcion_id
       WHERE i.clase_id = $1 AND a.fecha = $2
     `, [claseId, fecha]);
 
-    res.json(result.rows);
+    res.json({
+      success: true,
+      asistencia: result.rows
+    });
+
   } catch (error) {
     console.error('Error obteniendo asistencias:', error);
     res.status(500).json({ error: 'Error interno del servidor' });
@@ -78,4 +77,4 @@ router.post('/', async (req, res) => {
   }
 });
 
-module.exports = router;
+export default router;
