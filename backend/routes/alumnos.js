@@ -1,48 +1,87 @@
 import express from "express";
 import pool from "../database/db.js";
+import { authenticateToken, requireRole } from '../middleware/auth.js';
+import { validateAlumno, handleValidationErrors } from '../middleware/validaciones.js';
 
 const router = express.Router();
 
 // POST /api/alumnos - Agregar alumno a clase
-router.post('/', async (req, res) => {
+router.post('/', authenticateToken, requireRole(['profesor', 'admin']), validateAlumno, async (req, res) => {
+  const client = await pool.connect();
+  
   try {
-    const { nombre, email, clase_id } = req.body;
+    await client.query('BEGIN');
+    
+    const { codigo_estudiante, nombre, email, telefono, clase_id } = req.body;
+
+    // Validaciones básicas
+    if (!codigo_estudiante || !nombre || !clase_id) {
+      return res.status(400).json({
+        success: false,
+        error: 'Código, nombre y clase_id son requeridos'
+      });
+    }
 
     // 1. Crear el alumno
-    const usuarioResult = await pool.query(
-      'INSERT INTO escuela.usuarios (nombre, email, password_hash, rol) VALUES ($1, $2, $3, $4) RETURNING ususario_id',
-      [nombre, email, 'temp_password', 'alumno']
+    const estudianteResult = await client.query(
+      `INSERT INTO escuela.estudiantes 
+      (codigo_estudiante, nombre, email, telefono) 
+      VALUES ($1, $2, $3, $4) 
+      RETURNING estudiante_id`,
+      [codigo_estudiante, nombre, email, telefono]
     );
 
     // 2. Inscribir al alumno en la clase
-    await pool.query(
-      'INSERT INTO escuela.inscripciones (usuario_id, clase_id) VALUES ($1, $2)',
-      [usuarioResult.rows[0].usuario_id, clase_id]
+    await client.query(
+      'INSERT INTO escuela.inscripciones (estudiante_id, clase_id) VALUES ($1, $2)',
+      [estudianteResult.rows[0].estudiante_id, clase_id]
     );
+
+    await client.query('COMMIT');
 
     res.json({ 
       success: true, 
-      usuario_id: usuarioResult.rows[0].usuario_id,
-      message: 'Alumno agregado exitosamente' 
+      estudiante_id: estudianteResult.rows[0].estudiante_id,
+      message: 'Estudiante agregado exitosamente' 
     });
     
   } catch (error) {
+    await client.query('ROLLBACK');
     console.error('Error agregando alumno:', error);
-    res.status(500).json({ error: 'Error interno del servidor' });
+    
+    if (error.code === '23505') { // Violación de unique constraint
+      return res.status(400).json({ 
+        success: false,
+        error: 'El código de estudiante ya existe' 
+      });
+    }
+    
+    res.status(500).json({ 
+      success: false,
+      error: 'Error interno del servidor' 
+    });
+  } finally {
+    client.release();
   }
 });
 
-// DELETE /api/alumnos/:id - Eliminar alumno
-router.delete('/:id', async (req, res) => {
+// DELETE /api/alumnos/:id - Eliminar alumno (CORREGIDO)
+router.delete('/:id', authenticateToken, requireRole(['admin']), async (req, res) => {
   try {
-    const usuarioId = req.params.id;
+    const estudianteId = req.params.id;
 
-    await pool.query('DELETE FROM escuela.inscripciones WHERE usuario_id = $1 AND clase_id', [usuarioId, clase_id]);
+    await pool.query('DELETE FROM escuela.estudiantes WHERE estudiante_id = $1', [estudianteId]);
 
-    res.json({ success: true, message: 'Alumno eliminado exitosamente' });
+    res.json({ 
+      success: true, 
+      message: 'Alumno eliminado exitosamente' 
+    });
   } catch (error) {
     console.error('Error eliminando alumno:', error);
-    res.status(500).json({ error: 'Error interno del servidor' });
+    res.status(500).json({ 
+      success: false,
+      error: 'Error interno del servidor' 
+    });
   }
 });
 

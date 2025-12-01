@@ -1,34 +1,32 @@
 import express from 'express';
 import pool from '../database/db.js';
+import { authenticateToken, requireRole } from '../middleware/auth.js';
+import { validateCalificacion } from '../middleware/validaciones.js';
 
 const router = express.Router();
 
-// CRM-54: GET /calificaciones/alumno/:id - ACTUALIZADO
-router.get('/alumno/:alumno_id', async (req, res) => {
+// CRM-54: GET /calificaciones/alumno/:id
+router.get('/alumno/:estudiante_id', authenticateToken, async (req, res) => {
     try {
-        const { alumno_id } = req.params;
+        const { estudiante_id } = req.params;
         
         const result = await pool.query(`
             SELECT 
-                c.calificacion_id,
-                c.inscripcion_id,
-                c.tarea_id,
-                t.titulo,
-                t.tipo,
-                t.fecha_entrega,
+                // ... (resto de columnas)
                 c.puntaje as calificacion,
-                t.puntaje_maxima,
-                c.observaciones as comentarios,
-                c.fecha_calificacion,
-                cl.grupo_nombre,
-                cl.materia_nombre
+                t.puntaje_maximo,          
+                c.retroalimentacion,        
+                c.entregado,
+                cl.materia_nombre,           -- Nuevo campo
+                cl.materia_seccion           -- Nuevo campo
+                -- Se eliminan: cl.nombre as clase_nombre, cl.grado, cl.grupo
             FROM escuela.calificaciones c
             JOIN escuela.tareas t ON c.tarea_id = t.tarea_id
             JOIN escuela.inscripciones i ON c.inscripcion_id = i.inscripcion_id
             JOIN escuela.clases cl ON i.clase_id = cl.clase_id
-            WHERE i.usuario_id = $1
-            ORDER BY t.fecha_entrega DESC
-        `, [alumno_id]);
+            JOIN escuela.estudiantes e ON i.estudiante_id = e.estudiante_id
+            WHERE e.estudiante_id = $1
+        `, [estudiante_id]);
 
         res.json({
             success: true,
@@ -45,11 +43,11 @@ router.get('/alumno/:alumno_id', async (req, res) => {
 });
 
 // CRM-56: POST /calificaciones - ACTUALIZADO
-router.post('/', async (req, res) => {
+router.post('/', authenticateToken, requireRole(['profesor', 'admin']), validateCalificacion, async (req, res) => {
     try {
         const { inscripcion_id, tarea_id, puntaje, observaciones } = req.body;
         
-        console.log('📥 Creando calificación:', req.body);
+        console.log('Creando calificación:', req.body);
 
         // Validar que la tarea existe
         const tareaCheck = await pool.query(

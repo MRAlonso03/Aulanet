@@ -1,20 +1,68 @@
-const jwt = require('jsonwebtoken');
+// middleware/auth.js
+import jwt from 'jsonwebtoken';
 
-const authenticateToken = (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
+const JWT_SECRET = process.env.JWT_SECRET || 'Software_AULA';
 
-  if (!token) {
-    return res.status(401).json({ error: 'Token requerido' });
-  }
+// Middleware para autenticar el token JWT
+export const authenticateToken = (req, res, next) => {
+  try {
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
 
-  jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret', (err, user) => {
-    if (err) {
-      return res.status(403).json({ error: 'Token inválido' });
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        error: 'Token de acceso requerido'
+      });
     }
-    req.user = user;
+
+    const decoded = jwt.verify(token, JWT_SECRET);
+    
+    // NORMALIZACIÓN CRÍTICA: Asegurar que todos los nombres de propiedades sean consistentes
+    req.user = {
+      id: decoded.userId || decoded.id || decoded.usuario_id,
+      userId: decoded.userId || decoded.id || decoded.usuario_id,
+      usuario_id: decoded.userId || decoded.id || decoded.usuario_id,
+      email: decoded.email,
+      role: decoded.role || decoded.rol
+    };
+    
     next();
-  });
+    
+  } catch (error) {
+    console.error('Error en authenticateToken:', error);
+    return res.status(403).json({
+      success: false,
+      error: 'Token inválido o expirado'
+    });
+  }
 };
 
-module.exports = { authenticateToken };
+// Middleware para requerir roles específicos
+export const requireRole = (roles) => {
+  return (req, res, next) => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: 'Usuario no autenticado'
+        });
+      }
+
+      if (!roles.includes(req.user.role)) {
+        return res.status(403).json({
+          success: false,
+          error: 'No tienes permisos para realizar esta acción'
+        });
+      }
+
+      next();
+    } catch (error) {
+      console.error('Error en requireRole:', error);
+      return res.status(500).json({
+        success: false,
+        error: 'Error en verificación de roles'
+      });
+    }
+  };
+};

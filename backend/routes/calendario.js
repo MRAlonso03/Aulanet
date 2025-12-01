@@ -1,10 +1,11 @@
 import express from 'express';
 import pool from '../database/db.js';
-
+import { authenticateToken, requireRole } from '../middleware/auth.js';
+import { validateEvento } from '../middleware/validaciones.js';
 const router = express.Router();
 
 // GET /api/calendario/eventos - Obtener eventos del calendario
-router.get('/eventos', async (req, res) => {
+router.get('/eventos', authenticateToken, async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
     
@@ -36,7 +37,7 @@ router.get('/eventos', async (req, res) => {
 });
 
 // POST /api/calendario/eventos - Crear nuevo evento
-router.post('/eventos', async (req, res) => {
+router.post('/eventos', authenticateToken, requireRole(['profesor', 'admin']), validateEvento, async (req, res) => {
   try {
     const { titulo, descripcion, fecha_inicio, fecha_fin, tipo_evento, color, clase_id } = req.body;
     

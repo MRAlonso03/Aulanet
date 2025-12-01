@@ -1,412 +1,214 @@
+// routes/reportes.js - Versión CORREGIDA
+
 import express from 'express';
 import pool from '../database/db.js';
+import { authenticateToken, requireRole } from '../middleware/auth.js';
+import PDFDocument from 'pdfkit';
 
 const router = express.Router();
 
-// GET /api/reportes/:tipo/:claseId - Generar reportes detallados
-router.get('/:tipo/:claseId', async (req, res) => {
+// ============================================
+// FUNCIONES AUXILIARES
+// ============================================
+
+// 1. Función para obtener información de la clase (CORREGIDA)
+const obtenerInfoClase = async (claseId) => {
+    try {
+        const infoResult = await pool.query(`
+            SELECT 
+                c.clase_id,
+                c.materia_nombre,
+                c.materia_seccion,
+                c.materia_seccion AS grupo_nombre,  -- Usamos materia_seccion como nombre del grupo
+                u.nombre || ' ' || COALESCE(u.apellido, '') AS profesor_nombre
+            FROM escuela.clases c
+            JOIN escuela.usuarios u ON c.profesor_id = u.usuario_id
+            WHERE c.clase_id = $1
+        `, [claseId]);
+
+        if (infoResult.rows.length === 0) {
+            throw new Error(`Clase con ID ${claseId} no encontrada.`);
+        }
+        return infoResult.rows[0];
+    } catch (error) {
+        console.error('Error al obtener información de la clase:', error);
+        throw error;
+    }
+};
+
+// 2. Función para generar reporte de asistencia (COMPLETA Y CORREGIDA)
+const generarReporteAsistencia = async (claseId) => {
+    try { 
+        // 1. Obtener información general de la clase
+        const infoClase = await obtenerInfoClase(claseId);
+        
+        // 2. Obtener datos detallados de asistencia de los alumnos
+        const alumnosResult = await pool.query(`
+            SELECT
+                e.estudiante_id,
+                e.codigo_estudiante,
+                e.nombre || ' ' || COALESCE(e.apellido, '') AS estudiante_nombre,
+                COUNT(a.asistencia_id) AS total_clases_registradas,
+                COUNT(CASE WHEN a.estado_asistencia = 'presente' THEN 1 END) AS total_presente,
+                COUNT(CASE WHEN a.estado_asistencia = 'ausente' THEN 1 END) AS total_ausente,
+                COUNT(CASE WHEN a.estado_asistencia = 'tarde' THEN 1 END) AS total_tarde,
+                (CAST(COUNT(CASE WHEN a.estado_asistencia = 'presente' THEN 1 END) AS DECIMAL) / 
+                 NULLIF(COUNT(a.asistencia_id), 0)) * 100 AS porcentaje_asistencia
+            FROM escuela.inscripciones i
+            JOIN escuela.estudiantes e ON i.estudiante_id = e.estudiante_id
+            LEFT JOIN escuela.asistencias a ON i.inscripcion_id = a.inscripcion_id
+            WHERE i.clase_id = $1
+            GROUP BY e.estudiante_id, e.codigo_estudiante, e.nombre, e.apellido
+            ORDER BY estudiante_nombre
+        `, [claseId]);
+        
+        // 3. Manejar caso cuando no hay inscripciones
+        if (alumnosResult.rows.length === 0) {
+            return {
+                tipo: 'asistencia',
+                informacion_general: {
+                    clase_id: infoClase.clase_id,
+                    grupo: infoClase.grupo_nombre || infoClase.materia_seccion,
+                    materia: infoClase.materia_nombre,
+                    profesor: infoClase.profesor_nombre,
+                    total_alumnos: 0,
+                    periodo: `${new Date().getFullYear()}`,
+                    mensaje: 'No hay estudiantes inscritos en esta clase'
+                },
+                estadisticas: {
+                    promedio_asistencia_clase: '0.00',
+                },
+                alumnos: [],
+            };
+        }
+        
+        // 4. Procesar datos normales
+        const alumnos = alumnosResult.rows.map(alumno => ({
+            ...alumno,
+            porcentaje_asistencia: parseFloat(alumno.porcentaje_asistencia || 0).toFixed(2),
+        }));
+
+        const totalAlumnos = alumnos.length;
+        const promedioAsistencia = totalAlumnos > 0 ? 
+            (alumnos.reduce((sum, a) => sum + parseFloat(a.porcentaje_asistencia), 0) / totalAlumnos).toFixed(2) : 
+            '0.00';
+        
+        return {
+            tipo: 'asistencia',
+            informacion_general: {
+                clase_id: infoClase.clase_id,
+                grupo: infoClase.grupo_nombre || infoClase.materia_seccion,
+                materia: infoClase.materia_nombre,
+                profesor: infoClase.profesor_nombre,
+                total_alumnos: totalAlumnos,
+                periodo: `${new Date().getFullYear()}` 
+            },
+            estadisticas: {
+                promedio_asistencia_clase: promedioAsistencia,
+            },
+            alumnos: alumnos,
+        };
+
+    } catch (error) {
+        console.error('Error interno en generarReporteAsistencia:', error);
+        throw error;
+    }
+};
+
+// 3. Función para generar PDF (placeholder - mantén la que ya tienes)
+const exportarPDF = (res, reporte) => {
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename=reporte_${reporte.tipo}_${Date.now()}.pdf`);
+
+    const doc = new PDFDocument({
+        size: 'Letter',
+        margin: 50
+    });
+
+    doc.pipe(res);
+    
+    // Contenido básico del PDF
+    doc.fontSize(16).text(`Reporte de ${reporte.tipo.toUpperCase()}`, { align: 'center' }).moveDown();
+    doc.fontSize(12).text(`Grupo: ${reporte.informacion_general.grupo}`);
+    doc.text(`Materia: ${reporte.informacion_general.materia}`);
+    doc.text(`Profesor: ${reporte.informacion_general.profesor}`).moveDown();
+
+    doc.fontSize(10).text('Alumnos:', { underline: true }).moveDown(0.5);
+    
+    if (reporte.alumnos && reporte.alumnos.length > 0) {
+        reporte.alumnos.forEach((alumno, index) => {
+            doc.text(`${index + 1}. ${alumno.estudiante_nombre} (${alumno.codigo_estudiante}): ${alumno.porcentaje_asistencia}%`);
+        });
+    } else {
+        doc.text('No hay datos de alumnos en este reporte.');
+    }
+    
+    doc.end();
+};
+
+// ============================================
+// RUTAS
+// ============================================
+
+// GET /api/reportes/export/:tipo/:claseId - Exportar reporte
+router.get('/export/:tipo/:claseId', authenticateToken, requireRole(['profesor', 'admin']), async (req, res) => {
   try {
     const { tipo, claseId } = req.params;
-    const { periodo, fecha_inicio, fecha_fin } = req.query;
+    const { formato = 'json' } = req.query;
+
+    const tiposValidos = ['asistencia', 'tareas', 'examenes'];
+    if (!tiposValidos.includes(tipo)) {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Tipo de reporte no válido. Usar: asistencia, tareas, examenes' 
+      });
+    }
 
     let reporte = {};
 
-    if (tipo === 'asistencia') {
-      reporte = await generarReporteAsistencia(claseId, periodo, fecha_inicio, fecha_fin);
-    } else if (tipo === 'calificaciones') {
-      reporte = await generarReporteCalificaciones(claseId);
-    } else if (tipo === 'rendimiento') {
-      reporte = await generarReporteRendimiento(claseId);
-    } else if (tipo === 'final') {
-      reporte = await generarReporteFinal(claseId);
+    switch (tipo) {
+      case 'asistencia':
+        reporte = await generarReporteAsistencia(claseId);
+        break;
+      case 'tareas':
+        // TODO: Implementar cuando tengas la función
+        reporte = { 
+          tipo: 'tareas', 
+          informacion_general: { grupo: 'N/A', materia: 'N/A', profesor: 'N/A' }, 
+          alumnos: [] 
+        };
+        break;
+      case 'examenes':
+        // TODO: Implementar cuando tengas la función
+        reporte = { 
+          tipo: 'examenes', 
+          informacion_general: { grupo: 'N/A', materia: 'N/A', profesor: 'N/A' }, 
+          alumnos: [] 
+        };
+        break;
+    }
+
+    if (formato === 'json') {
+      res.json({ success: true, reporte: reporte });
+    } else if (formato === 'pdf') {
+        exportarPDF(res, reporte); 
     } else {
-      return res.status(400).json({ error: 'Tipo de reporte no válido' });
+        res.status(400).json({ 
+          success: false, 
+          error: 'Formato de exportación no válido. Usar: json, pdf' 
+        });
     }
-
-    res.json({
-      success: true,
-      reporte,
-      metadata: {
-        generado_en: new Date().toISOString(),
-        tipo,
-        clase_id: claseId,
-        periodo
-      }
-    });
 
   } catch (error) {
-    console.error('Error generando reporte:', error);
-    res.status(500).json({ 
-      success: false,
-      error: 'Error interno del servidor' 
-    });
+    console.error(`Error generando reporte ${req.params.tipo} [${req.query.formato}]:`, error);
+    
+    if (!res.headersSent) { 
+        res.status(500).json({
+            success: false,
+            error: 'Error interno del servidor al generar el reporte'
+        });
+    }
   }
 });
-
-// GET /api/reportes/clase/:claseId - Reporte completo de la clase
-router.get('/clase/:claseId', async (req, res) => {
-  try {
-    const { claseId } = req.params;
-    
-    const reporteCompleto = await generarReporteCompleto(claseId);
-    
-    res.json({
-      success: true,
-      reporte: reporteCompleto
-    });
-  } catch (error) {
-    console.error('Error generando reporte completo:', error);
-    res.status(500).json({ 
-      success: false,
-      error: 'Error interno del servidor' 
-    });
-  }
-});
-
-// FUNCIONES PARA GENERAR REPORTES DETALLADOS
-
-async function generarReporteAsistencia(claseId, periodo, fechaInicio, fechaFin) {
-  // Construir filtro de fecha
-  let filtroFecha = '';
-  const params = [claseId];
-  
-  if (fechaInicio && fechaFin) {
-    filtroFecha = 'AND a.fecha BETWEEN $2 AND $3';
-    params.push(fechaInicio, fechaFin);
-  }
-
-  // Estadísticas generales
-  const statsResult = await pool.query(`
-    SELECT 
-      COUNT(DISTINCT a.fecha) as total_clases,
-      COUNT(*) as total_registros,
-      COUNT(CASE WHEN a.estado = 'presente' THEN 1 END) as presentes,
-      COUNT(CASE WHEN a.estado = 'tarde' THEN 1 END) as tardes,
-      COUNT(CASE WHEN a.estado = 'falto' THEN 1 END) as faltas,
-      ROUND(AVG(CASE 
-        WHEN a.estado = 'presente' THEN 1 
-        WHEN a.estado = 'tarde' THEN 0.5 
-        ELSE 0 
-      END) * 100, 2) as promedio_general
-    FROM escuela.asistencias a
-    JOIN escuela.inscripciones i ON i.inscripcion_id = a.inscripcion_id
-    WHERE i.clase_id = $1 ${filtroFecha}
-  `, params);
-
-  // Asistencia por alumno
-  const alumnosResult = await pool.query(`
-    SELECT 
-      u.usuario_id,
-      u.nombre,
-      u.email,
-      COUNT(a.asistencia_id) as total_asistencias,
-      COUNT(CASE WHEN a.estado = 'presente' THEN 1 END) as presentes,
-      COUNT(CASE WHEN a.estado = 'tarde' THEN 1 END) as tardes,
-      COUNT(CASE WHEN a.estado = 'falto' THEN 1 END) as faltas,
-      ROUND(
-        (COUNT(CASE WHEN a.estado = 'presente' THEN 1 END) + 
-         COUNT(CASE WHEN a.estado = 'tarde' THEN 1 END) * 0.5) / 
-        GREATEST(COUNT(a.asistencia_id), 1) * 100, 2
-      ) as porcentaje_asistencia
-    FROM escuela.usuarios u
-    JOIN escuela.inscripciones i ON i.usuario_id = u.usuario_id
-    LEFT JOIN escuela.asistencias a ON a.inscripcion_id = i.inscripcion_id ${filtroFecha ? 'AND a.fecha BETWEEN $2 AND $3' : ''}
-    WHERE i.clase_id = $1 AND u.rol = 'alumno'
-    GROUP BY u.usuario_id, u.nombre, u.email
-    ORDER BY porcentaje_asistencia DESC
-  `, params);
-
-  // Tendencia mensual
-  const tendenciaResult = await pool.query(`
-    SELECT 
-      DATE_TRUNC('month', a.fecha) as mes,
-      COUNT(*) as total_registros,
-      COUNT(CASE WHEN a.estado = 'presente' THEN 1 END) as presentes,
-      COUNT(CASE WHEN a.estado = 'tarde' THEN 1 END) as tardes,
-      COUNT(CASE WHEN a.estado = 'falto' THEN 1 END) as faltas,
-      ROUND(
-        (COUNT(CASE WHEN a.estado = 'presente' THEN 1 END) + 
-         COUNT(CASE WHEN a.estado = 'tarde' THEN 1 END) * 0.5) / 
-        GREATEST(COUNT(*), 1) * 100, 2
-      ) as porcentaje_mes
-    FROM escuela.asistencias a
-    JOIN escuela.inscripciones i ON i.inscripcion_id = a.inscripcion_id
-    WHERE i.clase_id = $1
-    GROUP BY DATE_TRUNC('month', a.fecha)
-    ORDER BY mes
-  `, [claseId]);
-
-  const stats = statsResult.rows[0];
-
-  return {
-    tipo: 'asistencia',
-    estadisticas_generales: {
-      total_clases: parseInt(stats.total_clases),
-      total_registros: parseInt(stats.total_registros),
-      presentes: parseInt(stats.presentes),
-      tardes: parseInt(stats.tardes),
-      faltas: parseInt(stats.faltas),
-      promedio_asistencia: parseFloat(stats.promedio_general),
-      tasa_aprobacion: parseFloat(stats.promedio_general) >= 80 ? 'Aprobada' : 'Necesita mejora'
-    },
-    alumnos: alumnosResult.rows.map(alumno => ({
-      ...alumno,
-      total_asistencias: parseInt(alumno.total_asistencias),
-      presentes: parseInt(alumno.presentes),
-      tardes: parseInt(alumno.tardes),
-      faltas: parseInt(alumno.faltas),
-      porcentaje_asistencia: parseFloat(alumno.porcentaje_asistencia),
-      estado: parseFloat(alumno.porcentaje_asistencia) >= 80 ? 'Satisfactorio' : 
-              parseFloat(alumno.porcentaje_asistencia) >= 60 ? 'Regular' : 'Crítico'
-    })),
-    tendencia_mensual: tendenciaResult.rows.map(mes => ({
-      mes: mes.mes.toISOString().split('T')[0],
-      total_registros: parseInt(mes.total_registros),
-      presentes: parseInt(mes.presentes),
-      tardes: parseInt(mes.tardes),
-      faltas: parseInt(mes.faltas),
-      porcentaje_mes: parseFloat(mes.porcentaje_mes)
-    })),
-    alertas: generarAlertasAsistencia(alumnosResult.rows)
-  };
-}
-
-async function generarReporteCalificaciones(claseId) {
-  // Estadísticas de calificaciones
-  const statsResult = await pool.query(`
-    SELECT 
-      COUNT(DISTINCT t.tarea_id) as total_evaluaciones,
-      COUNT(DISTINCT c.inscripcion_id) as total_alumnos_evaluados,
-      ROUND(MIN(c.puntaje), 2) as calificacion_minima,
-      ROUND(MAX(c.puntaje), 2) as calificacion_maxima,
-      ROUND(AVG(c.puntaje), 2) as calificacion_promedio,
-      ROUND(STDDEV(c.puntaje), 2) as desviacion_estandar,
-      COUNT(CASE WHEN c.puntaje >= 70 THEN 1 END) as aprobados,
-      COUNT(CASE WHEN c.puntaje < 70 THEN 1 END) as reprobados
-    FROM escuela.calificaciones c
-    JOIN escuela.tareas t ON t.tarea_id = c.tarea_id
-    WHERE t.clase_id = $1
-  `, [claseId]);
-
-  // Calificaciones por alumno
-  const alumnosResult = await pool.query(`
-    SELECT 
-      u.usuario_id,
-      u.nombre,
-      u.email,
-      COUNT(c.calificacion_id) as total_evaluaciones,
-      ROUND(MIN(c.puntaje), 2) as calificacion_minima,
-      ROUND(MAX(c.puntaje), 2) as calificacion_maxima,
-      ROUND(AVG(c.puntaje), 2) as promedio_general,
-      ROUND(AVG(CASE WHEN t.tipo = 'examen' THEN c.puntaje END), 2) as promedio_examenes,
-      ROUND(AVG(CASE WHEN t.tipo = 'tarea' THEN c.puntaje END), 2) as promedio_tareas,
-      COUNT(CASE WHEN c.puntaje >= 70 THEN 1 END) as evaluaciones_aprobadas,
-      COUNT(CASE WHEN c.puntaje < 70 THEN 1 END) as evaluaciones_reprobadas
-    FROM escuela.usuarios u
-    JOIN escuela.inscripciones i ON i.usuario_id = u.usuario_id
-    JOIN escuela.calificaciones c ON c.inscripcion_id = i.inscripcion_id
-    JOIN escuela.tareas t ON t.tarea_id = c.tarea_id
-    WHERE i.clase_id = $1 AND u.rol = 'alumno'
-    GROUP BY u.usuario_id, u.nombre, u.email
-    ORDER BY promedio_general DESC
-  `, [claseId]);
-
-  // Distribución de calificaciones
-  const distribucionResult = await pool.query(`
-    SELECT 
-      CASE 
-        WHEN puntaje >= 90 THEN '90-100'
-        WHEN puntaje >= 80 THEN '80-89'
-        WHEN puntaje >= 70 THEN '70-79'
-        WHEN puntaje >= 60 THEN '60-69'
-        ELSE '0-59'
-      END as rango,
-      COUNT(*) as cantidad,
-      ROUND(COUNT(*) * 100.0 / (SELECT COUNT(*) FROM escuela.calificaciones c 
-                               JOIN escuela.tareas t ON t.tarea_id = c.tarea_id 
-                               WHERE t.clase_id = $1), 2) as porcentaje
-    FROM escuela.calificaciones c
-    JOIN escuela.tareas t ON t.tarea_id = c.tarea_id
-    WHERE t.clase_id = $1
-    GROUP BY rango
-    ORDER BY rango
-  `, [claseId]);
-
-  const stats = statsResult.rows[0];
-
-  return {
-    tipo: 'calificaciones',
-    estadisticas_generales: {
-      total_evaluaciones: parseInt(stats.total_evaluaciones),
-      total_alumnos_evaluados: parseInt(stats.total_alumnos_evaluados),
-      calificacion_minima: parseFloat(stats.calificacion_minima),
-      calificacion_maxima: parseFloat(stats.calificacion_maxima),
-      calificacion_promedio: parseFloat(stats.calificacion_promedio),
-      desviacion_estandar: parseFloat(stats.desviacion_estandar),
-      aprobados: parseInt(stats.aprobados),
-      reprobados: parseInt(stats.reprobados),
-      tasa_aprobacion: stats.total_evaluaciones > 0 ? 
-        Math.round((parseInt(stats.aprobados) / parseInt(stats.total_evaluaciones)) * 100) : 0
-    },
-    alumnos: alumnosResult.rows,
-    distribucion_calificaciones: distribucionResult.rows,
-    analisis: {
-      nivel_dificultad: parseFloat(stats.calificacion_promedio) >= 80 ? 'Bajo' :
-                      parseFloat(stats.calificacion_promedio) >= 60 ? 'Moderado' : 'Alto',
-      consistencia: parseFloat(stats.desviacion_estandar) < 15 ? 'Alta' :
-                   parseFloat(stats.desviacion_estandar) < 25 ? 'Media' : 'Baja'
-    }
-  };
-}
-
-async function generarReporteRendimiento(claseId) {
-  const [asistencia, calificaciones] = await Promise.all([
-    generarReporteAsistencia(claseId),
-    generarReporteCalificaciones(claseId)
-  ]);
-
-  // Correlación entre asistencia y calificaciones
-  const correlacionResult = await pool.query(`
-    SELECT 
-      u.usuario_id,
-      u.nombre,
-      COUNT(a.asistencia_id) as total_asistencias,
-      COUNT(CASE WHEN a.estado = 'presente' THEN 1 END) as presentes,
-      COUNT(CASE WHEN a.estado = 'tarde' THEN 1 END) as tardes,
-      ROUND(
-        (COUNT(CASE WHEN a.estado = 'presente' THEN 1 END) + 
-         COUNT(CASE WHEN a.estado = 'tarde' THEN 1 END) * 0.5) / 
-        GREATEST(COUNT(a.asistencia_id), 1) * 100, 2
-      ) as porcentaje_asistencia,
-      ROUND(AVG(c.puntaje), 2) as promedio_calificaciones
-    FROM escuela.usuarios u
-    JOIN escuela.inscripciones i ON i.usuario_id = u.usuario_id
-    LEFT JOIN escuela.asistencias a ON a.inscripcion_id = i.inscripcion_id
-    LEFT JOIN escuela.calificaciones c ON c.inscripcion_id = i.inscripcion_id
-    WHERE i.clase_id = $1 AND u.rol = 'alumno'
-    GROUP BY u.usuario_id, u.nombre
-  `, [claseId]);
-
-  return {
-    tipo: 'rendimiento',
-    resumen: {
-      promedio_asistencia: asistencia.estadisticas_generales.promedio_asistencia,
-      promedio_calificaciones: calificaciones.estadisticas_generales.calificacion_promedio,
-      tasa_aprobacion_general: calificaciones.estadisticas_generales.tasa_aprobacion
-    },
-    correlacion_asistencia_calificaciones: correlacionResult.rows,
-    alumnos_destacados: correlacionResult.rows
-      .filter(alumno => alumno.promedio_calificaciones >= 85 && alumno.porcentaje_asistencia >= 90)
-      .slice(0, 5),
-    alumnos_riesgo: correlacionResult.rows
-      .filter(alumno => alumno.promedio_calificaciones < 70 || alumno.porcentaje_asistencia < 70)
-      .slice(0, 5)
-  };
-}
-
-async function generarReporteCompleto(claseId) {
-  const [asistencia, calificaciones, rendimiento] = await Promise.all([
-    generarReporteAsistencia(claseId),
-    generarReporteCalificaciones(claseId),
-    generarReporteRendimiento(claseId)
-  ]);
-
-  return {
-    tipo: 'completo',
-    periodo: new Date().toISOString().split('T')[0],
-    asistencia,
-    calificaciones,
-    rendimiento,
-    resumen_ejecutivo: {
-      estado_general: calcularEstadoGeneral(asistencia, calificaciones),
-      recomendaciones: generarRecomendaciones(asistencia, calificaciones),
-      puntos_fuertes: identificarPuntosFuertes(asistencia, calificaciones),
-      areas_mejora: identificarAreasMejora(asistencia, calificaciones)
-    }
-  };
-}
-
-// FUNCIONES AUXILIARES
-function generarAlertasAsistencia(alumnos) {
-  const alertas = [];
-  
-  alumnos.forEach(alumno => {
-    if (alumno.porcentaje_asistencia < 70) {
-      alertas.push({
-        tipo: 'CRÍTICO',
-        alumno: alumno.nombre,
-        mensaje: `Asistencia crítica (${alumno.porcentaje_asistencia}%)`,
-        faltas: alumno.faltas
-      });
-    } else if (alumno.porcentaje_asistencia < 80) {
-      alertas.push({
-        tipo: 'ADVERTENCIA',
-        alumno: alumno.nombre,
-        mensaje: `Asistencia baja (${alumno.porcentaje_asistencia}%)`,
-        faltas: alumno.faltas
-      });
-    }
-  });
-
-  return alertas;
-}
-
-function calcularEstadoGeneral(asistencia, calificaciones) {
-  const puntajeAsistencia = asistencia.estadisticas_generales.promedio_asistencia;
-  const puntajeCalificaciones = calificaciones.estadisticas_generales.calificacion_promedio;
-  
-  const promedio = (puntajeAsistencia + puntajeCalificaciones) / 2;
-  
-  if (promedio >= 85) return 'EXCELENTE';
-  if (promedio >= 75) return 'BUENO';
-  if (promedio >= 65) return 'REGULAR';
-  return 'REQUIERE ATENCIÓN';
-}
-
-function generarRecomendaciones(asistencia, calificaciones) {
-  const recomendaciones = [];
-  
-  if (asistencia.estadisticas_generales.promedio_asistencia < 80) {
-    recomendaciones.push('Implementar estrategias para mejorar la asistencia');
-  }
-  
-  if (calificaciones.estadisticas_generales.tasa_aprobacion < 80) {
-    recomendaciones.push('Revisar metodología de enseñanza y evaluación');
-  }
-  
-  if (asistencia.alertas.length > 0) {
-    recomendaciones.push(`Contactar a ${asistencia.alertas.length} alumnos con problemas de asistencia`);
-  }
-  
-  return recomendaciones;
-}
-
-function identificarPuntosFuertes(asistencia, calificaciones) {
-  const puntos = [];
-  
-  if (asistencia.estadisticas_generales.promedio_asistencia >= 85) {
-    puntos.push('Excelente nivel de asistencia general');
-  }
-  
-  if (calificaciones.estadisticas_generales.tasa_aprobacion >= 85) {
-    puntos.push('Alta tasa de aprobación en evaluaciones');
-  }
-  
-  return puntos;
-}
-
-function identificarAreasMejora(asistencia, calificaciones) {
-  const areas = [];
-  
-  if (asistencia.estadisticas_generales.faltas > 0) {
-    areas.push('Reducir el número de faltas injustificadas');
-  }
-  
-  if (calificaciones.analisis.nivel_dificultad === 'Alto') {
-    areas.push('Considerar ajustar el nivel de dificultad de las evaluaciones');
-  }
-  
-  return areas;
-}
 
 export default router;

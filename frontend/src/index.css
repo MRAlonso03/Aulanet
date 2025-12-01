@@ -1,6 +1,7 @@
 @import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap');
 
-@theme {
+:root {
   --color-primary: #1C1F33;
   --color-secondary: #3A506B;
   --color-accent: #C0A062;
@@ -8,8 +9,6 @@
   
   --font-sans: 'Montserrat', ui-sans-serif, system-ui;
 }
-
-@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap');
 
 * {
   margin: 0;
