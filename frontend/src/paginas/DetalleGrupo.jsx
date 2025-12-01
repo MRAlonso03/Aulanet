@@ -2,44 +2,24 @@ import React, { useState, useEffect } from 'react';
 import GestionAsistencia from '../componentes/GestionAsistencia';
 import GestionTareas from '../componentes/GestionTareas';
 import GestionExamenes from '../componentes/GestionExamenes';
-import { servicioEstudiantes } from '../servicios/serviciosEstudiantes';
-import { servicioAsistencias } from '../servicios/serviciosAsistencias';  
-import { servicioTareas } from '../servicios/serviciosTareas';
 import '../estilos/DetalleGrupo.css';
 import '../estilos/GestionAsistencia.css';
 
-const DetalleGrupo = ({ grupo, onVolver, user }) => {
+const DetalleGrupo = ({ grupo, onVolver }) => {
   const [estudiantes, setEstudiantes] = useState([]);
   const [diasClase, setDiasClase] = useState([]);
   const [mostrarModalEstudiante, setMostrarModalEstudiante] = useState(false);
   const [editandoEstudiante, setEditandoEstudiante] = useState(null);
-  const [formularioEstudiante, setFormularioEstudiante] = useState({ 
-    nombre: '', 
-    apellido: '',
-    codigo_estudiante: ''
-  });
+  const [formularioEstudiante, setFormularioEstudiante] = useState({ nombre: '' });
   const [pestañaActiva, setPestañaActiva] = useState('asistencia');
   const [datosAsistencia, setDatosAsistencia] = useState({});
-  const [datosTareas, setDatosTareas] = useState([]);
-  const [datosExamenes, setDatosExamenes] = useState([]);
+  const [datosTareas, setDatosTareas] = useState({});
+  const [datosExamenes, setDatosExamenes] = useState({});
   const [mostrarModalTarea, setMostrarModalTarea] = useState(false);
   const [mostrarModalExamen, setMostrarModalExamen] = useState(false);
-  const [formularioTarea, setFormularioTarea] = useState({ 
-    titulo: '', 
-    descripcion: '',
-    tipo: 'tarea',
-    fecha_entrega: '',
-    puntaje_maximo: 100
-  });
-  const [formularioExamen, setFormularioExamen] = useState({ 
-    titulo: '', 
-    descripcion: '',
-    tipo: 'examen',
-    fecha_entrega: '',
-    puntaje_maximo: 100
-  });
+  const [formularioTarea, setFormularioTarea] = useState({ titulo: '', descripcion: '' });
+  const [formularioExamen, setFormularioExamen] = useState({ titulo: '', descripcion: '' });
   const [alerta, setAlerta] = useState(null);
-  const [loading, setLoading] = useState(false);
 
   // Alertas temporales
   useEffect(() => {
@@ -71,39 +51,27 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
 
   const cargarDatosGrupo = async () => {
     try {
-      setLoading(true);
+      const claveEstudiantes = `aulanet_students_${grupo.clase_id}`;
+      const estudiantesGuardados = localStorage.getItem(claveEstudiantes);
+      if (estudiantesGuardados) {
+        setEstudiantes(JSON.parse(estudiantesGuardados));
+      } else {
+        setEstudiantes([]);
+      }
       
-      // Cargar estudiantes
-      const estudiantesData = await servicioEstudiantes.obtenerPorClase(grupo.clase_id);
-      setEstudiantes(estudiantesData);
+      const claveAsistencia = `aulanet_attendance_${grupo.clase_id}`;
+      const claveTareas = `aulanet_homework_${grupo.clase_id}`;
+      const claveExamenes = `aulanet_exams_${grupo.clase_id}`;
       
-      // Cargar asistencias
-      const asistenciasData = await servicioAsistencias.obtenerPorClase(grupo.clase_id);
+      setDatosAsistencia(JSON.parse(localStorage.getItem(claveAsistencia) || '{}'));
+      setDatosTareas(JSON.parse(localStorage.getItem(claveTareas) || '{}'));
+      setDatosExamenes(JSON.parse(localStorage.getItem(claveExamenes) || '{}'));
       
-      // Convertir array a objeto para compatibilidad
-      const asistenciasObj = {};
-      asistenciasData.forEach(asist => {
-        const clave = `${asist.inscripcion_id}_${asist.fecha}`;
-        asistenciasObj[clave] = asist.estado_asistencia;
-      });
-      setDatosAsistencia(asistenciasObj);
-      
-      // Cargar tareas
-      const tareasData = await servicioTareas.obtenerPorClase(grupo.clase_id);
-      setDatosTareas(tareasData);
-      
-      // Cargar exámenes (filtrar tareas con tipo 'examen')
-      const examenesData = tareasData.filter(tarea => tarea.tipo === 'examen');
-      setDatosExamenes(examenesData);
-      
-      // Generar días de clase
       setDiasClase(generarDiasClase());
       
     } catch (error) {
       console.error('Error:', error);
       setAlerta({ tipo: 'error', mensaje: 'Error al cargar los datos del grupo' });
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -111,58 +79,104 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
     cargarDatosGrupo();
   }, [grupo]);
 
-  const manejarGuardarEstudiante = async () => {
-    if (!formularioEstudiante.nombre || !formularioEstudiante.codigo_estudiante) {
-      setAlerta({ tipo: 'advertencia', mensaje: 'Por favor ingresa nombre y código del estudiante' });
-      return;
-    }
+  const guardarEstudiantes = (estudiantesActualizados) => {
+    const claveAlmacenamiento = `aulanet_students_${grupo.clase_id}`;
+    localStorage.setItem(claveAlmacenamiento, JSON.stringify(estudiantesActualizados));
+  };
 
-    try {
-      let resultado;
-      
-      if (editandoEstudiante) {
-        resultado = await servicioEstudiantes.actualizar(editandoEstudiante.estudiante_id, {
-          nombre: formularioEstudiante.nombre,
-          apellido: formularioEstudiante.apellido,
-          codigo_estudiante: formularioEstudiante.codigo_estudiante
-        });
-        setAlerta({ tipo: 'exito', mensaje: 'Estudiante actualizado exitosamente' });
-      } else {
-        resultado = await servicioEstudiantes.crear({
-          nombre: formularioEstudiante.nombre,
-          apellido: formularioEstudiante.apellido,
-          codigo_estudiante: formularioEstudiante.codigo_estudiante
-        });
+  const guardarAsistencia = (asistenciaActualizada) => {
+    const claveAlmacenamiento = `aulanet_attendance_${grupo.clase_id}`;
+    localStorage.setItem(claveAlmacenamiento, JSON.stringify(asistenciaActualizada));
+  };
+
+  const guardarTareas = (tareasActualizadas) => {
+    const claveAlmacenamiento = `aulanet_homework_${grupo.clase_id}`;
+    localStorage.setItem(claveAlmacenamiento, JSON.stringify(tareasActualizadas));
+  };
+
+  const guardarExamenes = (examenesActualizados) => {
+    const claveAlmacenamiento = `aulanet_exams_${grupo.clase_id}`;
+    localStorage.setItem(claveAlmacenamiento, JSON.stringify(examenesActualizados));
+  };
+
+  const manejarGuardarEstudiante = async () => {
+    if (formularioEstudiante.nombre) {
+      try {
+        let estudiantesActualizados;
         
-        // Inscribir estudiante en la clase
-        await servicioEstudiantes.inscribirEnClase(resultado.estudiante_id, grupo.clase_id);
+        if (editandoEstudiante) {
+          estudiantesActualizados = estudiantes.map(est => 
+            est.alumno_id === editandoEstudiante.alumno_id 
+              ? { ...est, nombre: formularioEstudiante.nombre }
+              : est
+          );
+          setAlerta({ tipo: 'exito', mensaje: 'Estudiante actualizado exitosamente' });
+        } else {
+          const nuevoEstudiante = {
+            alumno_id: Date.now(),
+            inscripcion_id: Date.now() + 1000,
+            nombre: formularioEstudiante.nombre,
+            matricula: `ALU${Date.now().toString().slice(-4)}`
+          };
+          estudiantesActualizados = [...estudiantes, nuevoEstudiante];
+          setAlerta({ tipo: 'exito', mensaje: 'Estudiante agregado exitosamente' });
+        }
         
-        setAlerta({ tipo: 'exito', mensaje: 'Estudiante agregado exitosamente' });
+        setEstudiantes(estudiantesActualizados);
+        guardarEstudiantes(estudiantesActualizados);
+        
+        setFormularioEstudiante({ nombre: '' });
+        setEditandoEstudiante(null);
+        setMostrarModalEstudiante(false);
+        
+      } catch (error) {
+        console.error('Error:', error);
+        setAlerta({ tipo: 'error', mensaje: 'Error al guardar estudiante' });
       }
-      
-      // Recargar datos
-      cargarDatosGrupo();
-      
-      setFormularioEstudiante({ nombre: '', apellido: '', codigo_estudiante: '' });
-      setEditandoEstudiante(null);
-      setMostrarModalEstudiante(false);
-      
-    } catch (error) {
-      console.error('Error:', error);
-      setAlerta({ tipo: 'error', mensaje: 'Error al guardar estudiante: ' + error.message });
+    } else {
+      setAlerta({ tipo: 'advertencia', mensaje: 'Por favor ingresa el nombre del estudiante' });
     }
   };
 
   const manejarEliminarEstudiante = async (estudianteId) => {
     try {
-      const estudianteEliminado = estudiantes.find(est => est.estudiante_id === estudianteId);
+      const estudianteEliminado = estudiantes.find(est => est.alumno_id === estudianteId);
       
-      await servicioEstudiantes.eliminar(estudianteId);
+      const estudiantesActualizados = estudiantes.filter(estudiante => estudiante.alumno_id !== estudianteId);
+      setEstudiantes(estudiantesActualizados);
+      guardarEstudiantes(estudiantesActualizados);
+      
+      const asistenciaActualizada = { ...datosAsistencia };
+      const tareasActualizadas = { ...datosTareas };
+      const examenesActualizados = { ...datosExamenes };
+      
+      Object.keys(asistenciaActualizada).forEach(clave => {
+        if (clave.startsWith(`${estudianteId}_`)) {
+          delete asistenciaActualizada[clave];
+        }
+      });
+      
+      Object.keys(tareasActualizadas).forEach(idTarea => {
+        if (tareasActualizadas[idTarea].calificaciones) {
+          delete tareasActualizadas[idTarea].calificaciones[estudianteId];
+        }
+      });
+      
+      Object.keys(examenesActualizados).forEach(idExamen => {
+        if (examenesActualizados[idExamen].calificaciones) {
+          delete examenesActualizados[idExamen].calificaciones[estudianteId];
+        }
+      });
+      
+      setDatosAsistencia(asistenciaActualizada);
+      setDatosTareas(tareasActualizadas);
+      setDatosExamenes(examenesActualizados);
+      
+      guardarAsistencia(asistenciaActualizada);
+      guardarTareas(tareasActualizadas);
+      guardarExamenes(examenesActualizados);
       
       setAlerta({ tipo: 'exito', mensaje: `Estudiante "${estudianteEliminado?.nombre}" eliminado exitosamente` });
-      
-      // Recargar datos
-      cargarDatosGrupo();
       
     } catch (error) {
       console.error('Error:', error);
@@ -170,169 +184,104 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
     }
   };
 
-  const manejarCambioAsistencia = async (inscripcionId, fecha, estado) => {
-    try {
-      // Buscar si ya existe una asistencia para esta fecha
-      const asistenciaExistente = Object.keys(datosAsistencia).find(key => 
-        key.includes(`${inscripcionId}_${fecha}`)
-      );
-
-      const datosAsistenciaObj = {
-        inscripcion_id: inscripcionId,
-        fecha: fecha,
-        estado_asistencia: estado,
-        registrado_por: user.usuario_id
-      };
-
-      if (asistenciaExistente) {
-        // Actualizar asistencia existente
-        // Necesitarías el ID de la asistencia
-        // await servicioAsistencias.actualizar(asistenciaId, datosAsistenciaObj);
-      } else {
-        // Crear nueva asistencia
-        await servicioAsistencias.registrar(datosAsistenciaObj);
-      }
-
-      // Actualizar estado local
-      const asistenciaActualizada = {
-        ...datosAsistencia,
-        [`${inscripcionId}_${fecha}`]: estado
-      };
-      
-      setDatosAsistencia(asistenciaActualizada);
-      
-    } catch (error) {
-      console.error('Error:', error);
-      setAlerta({ tipo: 'error', mensaje: 'Error al guardar asistencia' });
-    }
+  const manejarCambioAsistencia = (inscripcionId, fecha, estado) => {
+    const asistenciaActualizada = {
+      ...datosAsistencia,
+      [`${inscripcionId}_${fecha}`]: estado
+    };
+    
+    setDatosAsistencia(asistenciaActualizada);
+    guardarAsistencia(asistenciaActualizada);
   };
 
-  const manejarAgregarTarea = async () => {
-    if (!formularioTarea.titulo) {
-      setAlerta({ tipo: 'advertencia', mensaje: 'Por favor ingresa el título de la tarea' });
-      return;
-    }
-
-    try {
-      await servicioTareas.crear({
-        clase_id: grupo.clase_id,
-        titulo: formularioTarea.titulo,
-        descripcion: formularioTarea.descripcion,
-        tipo: formularioTarea.tipo,
-        fecha_entrega: formularioTarea.fecha_entrega,
-        puntaje_maximo: formularioTarea.puntaje_maximo,
-        creado_por: user.usuario_id
-      });
+  const manejarAgregarTarea = () => {
+    if (formularioTarea.titulo) {
+      const nuevaTarea = {
+        id: Date.now(),
+        ...formularioTarea,
+        calificaciones: {}
+      };
       
+      const tareasActualizadas = {
+        ...datosTareas,
+        [nuevaTarea.id]: nuevaTarea
+      };
+      
+      setDatosTareas(tareasActualizadas);
+      guardarTareas(tareasActualizadas);
       setMostrarModalTarea(false);
-      setFormularioTarea({ 
-        titulo: '', 
-        descripcion: '',
-        tipo: 'tarea',
-        fecha_entrega: '',
-        puntaje_maximo: 100
-      });
-      
+      setFormularioTarea({ titulo: '', descripcion: '' });
       setAlerta({ tipo: 'exito', mensaje: 'Tarea agregada exitosamente' });
-      
-      // Recargar tareas
-      const tareasData = await servicioTareas.obtenerPorClase(grupo.clase_id);
-      setDatosTareas(tareasData);
-      
-    } catch (error) {
-      console.error('Error:', error);
-      setAlerta({ tipo: 'error', mensaje: 'Error al agregar tarea' });
+    } else {
+      setAlerta({ tipo: 'advertencia', mensaje: 'Por favor ingresa el título de la tarea' });
     }
   };
 
-  const manejarCalificacionTarea = async (tareaId, estudianteId, calificacion) => {
-    try {
-      // Buscar inscripción del estudiante
-      const estudiante = estudiantes.find(est => est.estudiante_id === estudianteId);
+  const manejarCalificacionTarea = (idTarea, idEstudiante, calificacion) => {
+    const tarea = datosTareas[idTarea];
+    if (tarea) {
+      const tareasActualizadas = {
+        ...datosTareas,
+        [idTarea]: {
+          ...tarea,
+          calificaciones: {
+            ...tarea.calificaciones,
+            [idEstudiante]: calificacion
+          }
+        }
+      };
       
-      if (estudiante && estudiante.inscripcion_id) {
-        await servicioTareas.calificar({
-          inscripcion_id: estudiante.inscripcion_id,
-          tarea_id: tareaId,
-          puntaje: calificacion
-        });
-      }
-      
-    } catch (error) {
-      console.error('Error:', error);
-      setAlerta({ tipo: 'error', mensaje: 'Error al guardar calificación' });
+      setDatosTareas(tareasActualizadas);
+      guardarTareas(tareasActualizadas);
     }
   };
 
-  const manejarEliminarTarea = async (tareaId) => {
-    try {
-      await servicioTareas.eliminar(tareaId);
+  const manejarAgregarExamen = () => {
+    if (formularioExamen.titulo) {
+      const nuevoExamen = {
+        id: Date.now(),
+        ...formularioExamen,
+        calificaciones: {}
+      };
       
-      setAlerta({ tipo: 'exito', mensaje: 'Tarea eliminada exitosamente' });
+      const examenesActualizados = {
+        ...datosExamenes,
+        [nuevoExamen.id]: nuevoExamen
+      };
       
-      // Recargar tareas
-      const tareasData = await servicioTareas.obtenerPorClase(grupo.clase_id);
-      setDatosTareas(tareasData);
-      
-    } catch (error) {
-      console.error('Error:', error);
-      setAlerta({ tipo: 'error', mensaje: 'Error al eliminar tarea' });
-    }
-  };
-
-  const manejarAgregarExamen = async () => {
-    if (!formularioExamen.titulo) {
-      setAlerta({ tipo: 'advertencia', mensaje: 'Por favor ingresa el título del examen' });
-      return;
-    }
-
-    try {
-      await servicioTareas.crear({
-        clase_id: grupo.clase_id,
-        titulo: formularioExamen.titulo,
-        descripcion: formularioExamen.descripcion,
-        tipo: 'examen',
-        fecha_entrega: formularioExamen.fecha_entrega,
-        puntaje_maximo: formularioExamen.puntaje_maximo,
-        creado_por: user.usuario_id
-      });
-      
+      setDatosExamenes(examenesActualizados);
+      guardarExamenes(examenesActualizados);
       setMostrarModalExamen(false);
-      setFormularioExamen({ 
-        titulo: '', 
-        descripcion: '',
-        tipo: 'examen',
-        fecha_entrega: '',
-        puntaje_maximo: 100
-      });
-      
+      setFormularioExamen({ titulo: '', descripcion: '' });
       setAlerta({ tipo: 'exito', mensaje: 'Examen agregado exitosamente' });
-      
-      // Recargar exámenes
-      const tareasData = await servicioTareas.obtenerPorClase(grupo.clase_id);
-      const examenesData = tareasData.filter(tarea => tarea.tipo === 'examen');
-      setDatosExamenes(examenesData);
-      
-    } catch (error) {
-      console.error('Error:', error);
-      setAlerta({ tipo: 'error', mensaje: 'Error al agregar examen' });
+    } else {
+      setAlerta({ tipo: 'advertencia', mensaje: 'Por favor ingresa el título del examen' });
     }
   };
 
-  const manejarEliminarExamen = async (examenId) => {
-    try {
-      await servicioTareas.eliminar(examenId);
+  const manejarEliminarTarea = (tareaId) => {
+    const tareasActualizadas = { ...datosTareas };
+    delete tareasActualizadas[tareaId];
+    setDatosTareas(tareasActualizadas);
+    guardarTareas(tareasActualizadas);
+  };
+
+  const manejarCalificacionExamen = (idExamen, idEstudiante, calificacion) => {
+    const examen = datosExamenes[idExamen];
+    if (examen) {
+      const examenesActualizados = {
+        ...datosExamenes,
+        [idExamen]: {
+          ...examen,
+          calificaciones: {
+            ...examen.calificaciones,
+            [idEstudiante]: calificacion
+          }
+        }
+      };
       
-      setAlerta({ tipo: 'exito', mensaje: 'Examen eliminado exitosamente' });
-      
-      // Recargar exámenes
-      const tareasData = await servicioTareas.obtenerPorClase(grupo.clase_id);
-      const examenesData = tareasData.filter(tarea => tarea.tipo === 'examen');
-      setDatosExamenes(examenesData);
-      
-    } catch (error) {
-      console.error('Error:', error);
-      setAlerta({ tipo: 'error', mensaje: 'Error al eliminar examen' });
+      setDatosExamenes(examenesActualizados);
+      guardarExamenes(examenesActualizados);
     }
   };
 
@@ -345,12 +294,6 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
         </div>
       )}
 
-      {loading && (
-        <div className="cargando">
-          <p>Cargando datos...</p>
-        </div>
-      )}
-
       <div className="encabezado-detalle">
         <button 
           className="boton-volver boton-dinamico"
@@ -358,12 +301,12 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
         >
           ← Volver al Inicio
         </button>
-        <h2>Grupo {grupo.grupo || grupo.nombre} - {grupo.materia_nombre}</h2>
+        <h2>Grupo {grupo.grupo_nombre} - {grupo.materia_nombre}</h2>
         <button 
           className="boton-agregar-estudiante boton-dinamico"
           onClick={() => {
             setEditandoEstudiante(null);
-            setFormularioEstudiante({ nombre: '', apellido: '', codigo_estudiante: '' });
+            setFormularioEstudiante({ nombre: '' });
             setMostrarModalEstudiante(true);
           }}
         >
@@ -410,14 +353,12 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
               onEditarEstudiante={(estudiante) => {
                 setEditandoEstudiante(estudiante);
                 setFormularioEstudiante({
-                  nombre: estudiante.nombre || '',
-                  apellido: estudiante.apellido || '',
-                  codigo_estudiante: estudiante.codigo_estudiante || ''
+                  nombre: estudiante.nombre || ''
                 });
                 setMostrarModalEstudiante(true);
               }}
               onEliminarEstudiante={manejarEliminarEstudiante}
-              grupoPrincipal={{ id: grupo.clase_id, nombre: `${grupo.grupo || grupo.nombre} - ${grupo.materia_nombre}` }}
+              grupoPrincipal={{ id: grupo.clase_id, nombre: `${grupo.grupo_nombre} - ${grupo.materia_nombre}` }}
             />
           )}
           
@@ -436,14 +377,11 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
               estudiantes={estudiantes}
               datosExamenes={datosExamenes}
               onAgregarExamen={() => setMostrarModalExamen(true)}
-              onCalificacionExamen={manejarCalificacionTarea} // Reutilizar función de tareas
-              onEliminarExamen={manejarEliminarExamen}
+              onCalificacionExamen={manejarCalificacionExamen}
               onEditarEstudiante={(estudiante) => {
                 setEditandoEstudiante(estudiante);
                 setFormularioEstudiante({
-                  nombre: estudiante.nombre || '',
-                  apellido: estudiante.apellido || '',
-                  codigo_estudiante: estudiante.codigo_estudiante || ''
+                  nombre: estudiante.nombre || ''
                 });
                 setMostrarModalEstudiante(true);
               }}
@@ -453,36 +391,17 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
         </div>
       </div>
 
-      {/* Modal estudiante */}
       {mostrarModalEstudiante && (
         <div className="superposicion-modal">
           <div className="modal">
             <h3>{editandoEstudiante ? 'Editar Estudiante' : 'Agregar Nuevo Estudiante'}</h3>
             <div className="grupo-formulario">
-              <label>Nombre:</label>
+              <label>Nombre del Estudiante:</label>
               <input
                 type="text"
                 value={formularioEstudiante.nombre}
                 onChange={(e) => setFormularioEstudiante({...formularioEstudiante, nombre: e.target.value})}
-                placeholder="Ej: Juan"
-              />
-            </div>
-            <div className="grupo-formulario">
-              <label>Apellido:</label>
-              <input
-                type="text"
-                value={formularioEstudiante.apellido}
-                onChange={(e) => setFormularioEstudiante({...formularioEstudiante, apellido: e.target.value})}
-                placeholder="Ej: Pérez"
-              />
-            </div>
-            <div className="grupo-formulario">
-              <label>Código de Estudiante:</label>
-              <input
-                type="text"
-                value={formularioEstudiante.codigo_estudiante}
-                onChange={(e) => setFormularioEstudiante({...formularioEstudiante, codigo_estudiante: e.target.value})}
-                placeholder="Ej: E001"
+                placeholder="Ej: Juan Pérez"
               />
             </div>
             <div className="acciones-modal">
@@ -491,7 +410,7 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
                 onClick={() => {
                   setMostrarModalEstudiante(false);
                   setEditandoEstudiante(null);
-                  setFormularioEstudiante({ nombre: '', apellido: '', codigo_estudiante: '' });
+                  setFormularioEstudiante({ nombre: '' });
                 }}
               >
                 Cancelar
@@ -507,44 +426,17 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
         </div>
       )}
 
-      {/* Modal tarea */}
       {mostrarModalTarea && (
         <div className="superposicion-modal">
           <div className="modal">
             <h3>Agregar Nueva Tarea</h3>
             <div className="grupo-formulario">
-              <label>Título:</label>
+              <label>Título de la Tarea:</label>
               <input
                 type="text"
                 value={formularioTarea.titulo}
                 onChange={(e) => setFormularioTarea({...formularioTarea, titulo: e.target.value})}
                 placeholder="Ej: Tarea 1"
-              />
-            </div>
-            <div className="grupo-formulario">
-              <label>Descripción:</label>
-              <textarea
-                value={formularioTarea.descripcion}
-                onChange={(e) => setFormularioTarea({...formularioTarea, descripcion: e.target.value})}
-                placeholder="Descripción de la tarea"
-              />
-            </div>
-            <div className="grupo-formulario">
-              <label>Fecha de Entrega:</label>
-              <input
-                type="date"
-                value={formularioTarea.fecha_entrega}
-                onChange={(e) => setFormularioTarea({...formularioTarea, fecha_entrega: e.target.value})}
-              />
-            </div>
-            <div className="grupo-formulario">
-              <label>Puntaje Máximo:</label>
-              <input
-                type="number"
-                value={formularioTarea.puntaje_maximo}
-                onChange={(e) => setFormularioTarea({...formularioTarea, puntaje_maximo: e.target.value})}
-                min="0"
-                max="1000"
               />
             </div>
             <div className="acciones-modal">
@@ -565,44 +457,17 @@ const DetalleGrupo = ({ grupo, onVolver, user }) => {
         </div>
       )}
 
-      {/* Modal examen */}
       {mostrarModalExamen && (
         <div className="superposicion-modal">
           <div className="modal">
             <h3>Agregar Nuevo Examen</h3>
             <div className="grupo-formulario">
-              <label>Título:</label>
+              <label>Título del Examen:</label>
               <input
                 type="text"
                 value={formularioExamen.titulo}
                 onChange={(e) => setFormularioExamen({...formularioExamen, titulo: e.target.value})}
                 placeholder="Ej: Examen Parcial 1"
-              />
-            </div>
-            <div className="grupo-formulario">
-              <label>Descripción:</label>
-              <textarea
-                value={formularioExamen.descripcion}
-                onChange={(e) => setFormularioExamen({...formularioExamen, descripcion: e.target.value})}
-                placeholder="Descripción del examen"
-              />
-            </div>
-            <div className="grupo-formulario">
-              <label>Fecha:</label>
-              <input
-                type="date"
-                value={formularioExamen.fecha_entrega}
-                onChange={(e) => setFormularioExamen({...formularioExamen, fecha_entrega: e.target.value})}
-              />
-            </div>
-            <div className="grupo-formulario">
-              <label>Puntaje Máximo:</label>
-              <input
-                type="number"
-                value={formularioExamen.puntaje_maximo}
-                onChange={(e) => setFormularioExamen({...formularioExamen, puntaje_maximo: e.target.value})}
-                min="0"
-                max="1000"
               />
             </div>
             <div className="acciones-modal">

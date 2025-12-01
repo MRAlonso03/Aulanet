@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AppProvider } from './contextos/AppContext';
-import { api } from './servicios/api'; // Importar la API
+import { api } from './servicios/api'; // Importar la API para manejar el token
 import Login from './paginas/Login';
 import Dashboard from './paginas/Dashboard';
 import './estilos/globales.css';
@@ -14,10 +14,12 @@ function App() {
     // Verificar si hay un token válido al cargar la aplicación
     const verificarAutenticacion = async () => {
       try {
+        // Intentar verificar el token con el servidor
+        // Esto dependerá de tu backend - necesitas un endpoint /api/auth/verify
         const token = api.getToken();
         
         if (token) {
-          // Verificar token con el servidor
+          // Si hay token en memoria, verificar con el servidor
           const response = await fetch('/api/auth/verify', {
             headers: {
               'Authorization': `Bearer ${token}`
@@ -45,8 +47,8 @@ function App() {
 
   const handleLogin = async (loginData) => {
     try {
-      console.log('Datos de login recibidos:', loginData);
-      
+      // Aquí deberías llamar a tu servicio de login
+      // El Login.jsx ya debería haber hecho la autenticación
       if (loginData.success && loginData.user && loginData.token) {
         // Establecer el token en la API
         api.setToken(loginData.token);
@@ -54,10 +56,8 @@ function App() {
         // Guardar usuario en estado
         setUser(loginData.user);
         
-        console.log('Login exitoso, usuario establecido:', loginData.user);
         return true;
       }
-      console.log('Datos de login incompletos:', loginData);
       return false;
     } catch (error) {
       console.error('Error en handleLogin:', error);
@@ -148,6 +148,7 @@ function App() {
                 <Navigate to={user ? "/dashboard" : "/login"} replace />
               } 
             />
+            {/* Puedes agregar más rutas aquí */}
             <Route 
               path="*" 
               element={

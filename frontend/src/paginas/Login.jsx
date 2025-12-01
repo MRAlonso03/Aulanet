@@ -3,6 +3,12 @@ import { useNavigate } from "react-router-dom";
 import { servicioAuth } from '../servicios/serviciosAuth';
 
 // Constantes para mejorar mantenibilidad
+const API_ENDPOINTS = {
+  LOGIN: '/api/auth/login',
+  REGISTER: '/api/auth/register',
+  FORGOT_PASSWORD: '/api/auth/forgot-password'
+};
+
 const PASSWORD_REQUIREMENTS = {
   MIN_LENGTH: 8,
   PATTERN: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{8,}$/
@@ -67,7 +73,6 @@ const InputPassword = ({
         }}
         aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
       >
-        {showPassword ? "👁️" : "👁️‍🗨️"}
       </button>
     </div>
   );
@@ -130,18 +135,23 @@ const Login = ({ onLogin }) => {
     setIsLoading(true);
 
     try {
-      const datos = await servicioAuth.login({ email, password });
+      const respuesta = await fetch(API_ENDPOINTS.LOGIN, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email, password })
+      });
 
-      if (datos.success) {
-        // Llamar al callback onLogin con todos los datos
+      const datos = await respuesta.json();
+
+      if (respuesta.ok && datos.success) {
         if (onLogin) {
-          const success = await onLogin(datos);
-          if (success) {
-            // Si el onLogin fue exitoso, el App.jsx manejará la redirección
-            return;
-          } else {
-            setError('Error al procesar el inicio de sesión');
-          }
+          onLogin(datos);
+        } else {
+          localStorage.setItem('token', datos.token);
+          localStorage.setItem('user', JSON.stringify(datos.user));
+          navigate("/dashboard");
         }
       } else {
         setError(datos.error || 'Credenciales incorrectas');
@@ -174,8 +184,7 @@ const Login = ({ onLogin }) => {
         return;
       }
 
-      // Crear servicio de registro
-      const respuesta = await fetch('/api/auth/register', {
+      const respuesta = await fetch(API_ENDPOINTS.REGISTER, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -184,12 +193,20 @@ const Login = ({ onLogin }) => {
           nombre: datosRegistro.nombre.trim(),
           apellido: datosRegistro.apellido.trim(),
           email: datosRegistro.email.toLowerCase().trim(),
-          password: datosRegistro.password,
-          rol: 'profesor'
+          password: datosRegistro.password
         })
       });
 
-      const datos = await respuesta.json();
+      const contentType = respuesta.headers.get("content-type");
+      let datos;
+
+      if (contentType && contentType.includes("application/json")) {
+        datos = await respuesta.json();
+      } else {
+        const texto = await respuesta.text();
+        console.error("Respuesta del servidor no JSON:", texto);
+        throw new Error('Error en el servidor');
+      }
 
       if (respuesta.ok && datos.success) {
         setError("");
@@ -222,7 +239,7 @@ const Login = ({ onLogin }) => {
     setIsLoading(true);
 
     try {
-      const respuesta = await fetch('/api/auth/forgot-password', {
+      const respuesta = await fetch(API_ENDPOINTS.FORGOT_PASSWORD, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

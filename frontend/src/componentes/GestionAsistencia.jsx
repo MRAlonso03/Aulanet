@@ -1,52 +1,56 @@
+// GestionAsistencia.jsx (completo actualizado)
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import '../estilos/GestionAsistencia.css';
 import '../estilos/Globales.css';
 import '../estilos/DetalleGrupo.css';
 
-const API_URL = import.meta.env?.VITE_API_URL || 'http://localhost:3001';
-
-const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAsistencia, onEditarEstudiante, onEliminarEstudiante, grupoPrincipal }) => {
-  const [comentarioActivo, setComentarioActivo] = useState(null);
-  const [comentarioTexto, setComentarioTexto] = useState('');
-  const [comentarioEditando, setComentarioEditando] = useState(null);
-  const [modoEquipos, setModoEquipos] = useState(false);
+  const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAsistencia, onEditarEstudiante, onEliminarEstudiante, onAgregarEstudiante, grupoPrincipal }) => {
+    const [comentarioActivo, setComentarioActivo] = useState(null);
+    const [comentarioTexto, setComentarioTexto] = useState('');
+    const [comentarioEditando, setComentarioEditando] = useState(null);
+    const [modoEquipos, setModoEquipos] = useState(false);
+    
+    // Cargar equipos desde localStorage específicos para este grupo principal
+  const [equipos, setEquipos] = useState(() => {
+    const equiposGuardados = localStorage.getItem('equiposAsistencia');
+    if (equiposGuardados) {
+      const todosLosEquipos = JSON.parse(equiposGuardados);
+      // FILTRAR EQUIPOS QUE PERTENECEN EXCLUSIVAMENTE A ESTE GRUPO PRINCIPAL
+      return todosLosEquipos.filter(equipo => equipo.grupoPrincipalId === grupoPrincipal?.id) || [];
+    }
+    return [];
+  });
   
-  // Cargar equipos desde la base de datos
-  const [equipos, setEquipos] = useState([]);
   const [nuevoEquipo, setNuevoEquipo] = useState({ nombre: '', estudiantes: [], color: '' });
   const [estudiantesSeleccionados, setEstudiantesSeleccionados] = useState([]);
   const [alerta, setAlerta] = useState(null);
   const tablaRef = useRef(null);
 
-  // Obtener token de autenticación
-  const obtenerToken = () => {
-    return localStorage.getItem('token') || sessionStorage.getItem('token');
-  };
-
-  // Cargar equipos desde la base de datos
-  const cargarEquipos = async () => {
-    try {
-      const token = obtenerToken();
-      if (!grupoPrincipal?.clase_id) return;
-      
-      // Nota: Necesitarías crear un endpoint para equipos en el backend
-      // Por ahora, mantendremos localStorage pero con estructura para migrar
-      const equiposGuardados = localStorage.getItem('equiposAsistencia');
-      if (equiposGuardados) {
-        const todosLosEquipos = JSON.parse(equiposGuardados);
-        // Filtrar equipos que pertenecen exclusivamente a este grupo principal
-        const equiposFiltrados = todosLosEquipos.filter(equipo => equipo.grupoPrincipalId === grupoPrincipal?.clase_id) || [];
-        setEquipos(equiposFiltrados);
-      }
-      
-    } catch (error) {
-      console.error('Error cargando equipos:', error);
-    }
-  };
+  // Colores disponibles para equipos
+  const coloresDisponibles = [
+    '#FF9AA2', '#7FC8F8', '#85E3B8', '#E2A0FF', '#FFD166', '#FF9D6F', '#45D0D0', '#E8C1A0',
+    '#9688F7', '#5AFFB3', '#FF85C0', '#D46EF7', '#fa8b8bff', '#4ECDC4', '#FF6B6B', '#7B68EE'
+  ];
 
   // Calcular umbrales de faltas (20% y 21%)
   const umbralAmarillo = Math.ceil(diasClase.length * 0.20);
   const umbralRojo = umbralAmarillo + 1;
+
+  // Guardar equipos en localStorage cuando cambien
+  useEffect(() => {
+    const equiposGuardados = localStorage.getItem('equiposAsistencia');
+    let todosLosEquipos = [];
+    
+    if (equiposGuardados) {
+      todosLosEquipos = JSON.parse(equiposGuardados);
+      // Remover equipos antiguos de este grupo principal
+      todosLosEquipos = todosLosEquipos.filter(equipo => equipo.grupoPrincipalId !== grupoPrincipal?.id);
+    }
+    
+    // Agregar equipos actuales de este grupo principal
+    const equiposActualizados = [...todosLosEquipos, ...equipos];
+    localStorage.setItem('equiposAsistencia', JSON.stringify(equiposActualizados));
+  }, [equipos, grupoPrincipal]);
 
   // Alertas temporales
   useEffect(() => {
@@ -57,11 +61,6 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
       return () => clearTimeout(timer);
     }
   }, [alerta]);
-
-  // Cargar equipos al iniciar
-  useEffect(() => {
-    cargarEquipos();
-  }, [grupoPrincipal]);
 
   // Función mejorada para el scroll horizontal
   const manejarScrollRueda = useCallback((e) => {
@@ -104,24 +103,36 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
     return () => {
       tablaElement.removeEventListener('wheel', manejarWheel);
     };
-  }, [manejarScrollRueda, tablaRef.current]);
+  }, [manejarScrollRueda, tablaRef.curr]);
 
   // Obtener estudiantes que no están en ningún equipo
   const estudiantesDisponibles = estudiantes.filter(estudiante => 
     !equipos.some(equipo => 
-      equipo.estudiantes.some(est => est.estudiante_id === estudiante.estudiante_id)
+      equipo.estudiantes.some(est => est.alumno_id === estudiante.alumno_id)
     )
   );
 
-  // Calcular faltas por estudiante desde datosAsistencia
+  // Asignar color aleatorio no usado
+  const obtenerColorUnico = () => {
+    const coloresUsados = equipos.map(equipo => equipo.color);
+    const coloresLibres = coloresDisponibles.filter(color => !coloresUsados.includes(color));
+    
+    if (coloresLibres.length > 0) {
+      return coloresLibres[Math.floor(Math.random() * coloresLibres.length)];
+    }
+    
+    return `hsl(${Math.random() * 360}, 85%, 75%)`;
+  };
+
+  // Calcular faltas por estudiante
   const calcularFaltas = (estudianteId) => {
     let faltas = 0;
     diasClase.forEach(fecha => {
       const fechaStr = fecha.toISOString().split('T')[0];
-      const estudiante = estudiantes.find(e => e.estudiante_id === estudianteId);
+      const estudiante = estudiantes.find(e => e.alumno_id === estudianteId);
       if (estudiante) {
         const claveAsistencia = `${estudiante.inscripcion_id}_${fechaStr}`;
-        if (datosAsistencia[claveAsistencia] === 'falto' || datosAsistencia[claveAsistencia]?.includes('comentario:falto')) {
+        if (datosAsistencia[claveAsistencia] === 'falto') {
           faltas++;
         }
       }
@@ -129,14 +140,14 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
     return faltas;
   };
 
-  // Obtener color de fondo según faltas
+  // Obtener color de fondo según faltas (nueva lógica con porcentajes)
   const obtenerFondoFaltas = (faltas) => {
     if (faltas >= umbralRojo) return 'rgba(239, 68, 68, 0.15)';
     if (faltas >= umbralAmarillo) return 'rgba(245, 158, 11, 0.15)';
     return 'transparent';
   };
 
-  // Función para crear equipo (mantenemos localStorage temporalmente)
+  // Función para crear equipo - CORREGIDA
   const crearEquipo = () => {
     if (!nuevoEquipo.nombre.trim()) {
       setAlerta({ tipo: 'error', mensaje: 'Ingrese el nombre del equipo' });
@@ -148,8 +159,8 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
       return;
     }
 
-    const color = `hsl(${Math.random() * 360}, 85%, 75%)`;
-    
+    const color = obtenerColorUnico();
+  
     // ORDENAR ESTUDIANTES ALFABÉTICAMENTE antes de guardar el equipo
     const estudiantesOrdenados = [...estudiantesSeleccionados].sort((a, b) => 
       a.nombre.localeCompare(b.nombre)
@@ -158,26 +169,11 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
     const equipo = {
       id: Date.now(),
       nombre: nuevoEquipo.nombre,
-      estudiantes: estudiantesOrdenados,
+      estudiantes: estudiantesOrdenados, // Usar la lista ordenada
       color: color,
-      grupoPrincipalId: grupoPrincipal?.clase_id
+      grupoPrincipalId: grupoPrincipal?.id
     };
-    
-    // Guardar en localStorage temporalmente
-    const equiposGuardados = localStorage.getItem('equiposAsistencia');
-    let todosLosEquipos = [];
-    
-    if (equiposGuardados) {
-      todosLosEquipos = JSON.parse(equiposGuardados);
-      // Remover equipos antiguos de este grupo principal
-      todosLosEquipos = todosLosEquipos.filter(equipo => equipo.grupoPrincipalId !== grupoPrincipal?.clase_id);
-    }
-    
-    // Agregar equipos actuales de este grupo principal
-    const equiposActualizados = [...todosLosEquipos, equipo];
-    localStorage.setItem('equiposAsistencia', JSON.stringify(equiposActualizados));
-    
-    setEquipos([equipo]);
+    setEquipos([...equipos, equipo]);
     setEstudiantesSeleccionados([]);
     setNuevoEquipo({ nombre: '', estudiantes: [], color: '' });
     setModoEquipos(false);
@@ -186,18 +182,14 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
 
   // Función para eliminar equipo
   const eliminarEquipo = (equipoId) => {
-    const nuevosEquipos = equipos.filter(equipo => equipo.id !== equipoId);
-    setEquipos(nuevosEquipos);
-    
-    // Actualizar localStorage
-    const equiposGuardados = localStorage.getItem('equiposAsistencia');
-    if (equiposGuardados) {
-      const todosLosEquipos = JSON.parse(equiposGuardados);
-      const equiposActualizados = todosLosEquipos.filter(equipo => equipo.id !== equipoId);
-      localStorage.setItem('equiposAsistencia', JSON.stringify(equiposActualizados));
-    }
-    
+    setEquipos(equipos.filter(equipo => equipo.id !== equipoId));
     setAlerta({ tipo: 'exito', mensaje: 'Equipo eliminado exitosamente' });
+  };
+
+  // Función para eliminar estudiante - SIMPLIFICADA
+  const eliminarEstudiante = (estudiante) => {
+    onEliminarEstudiante(estudiante.alumno_id);
+    setAlerta({ tipo: 'exito', mensaje: `Estudiante ${estudiante.nombre} eliminado exitosamente` });
   };
 
   // Ordenar equipos alfabéticamente
@@ -208,10 +200,10 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
   // Ordenar estudiantes por equipos Y alfabéticamente
   const estudiantesOrdenados = [...estudiantes].sort((a, b) => {
     const equipoA = equipos.find(equipo => 
-      equipo.estudiantes.some(est => est.estudiante_id === a.estudiante_id)
+      equipo.estudiantes.some(est => est.alumno_id === a.alumno_id)
     );
     const equipoB = equipos.find(equipo => 
-      equipo.estudiantes.some(est => est.estudiante_id === b.estudiante_id)
+      equipo.estudiantes.some(est => est.alumno_id === b.alumno_id)
     );
     
     // Primero ordenar por equipo
@@ -362,8 +354,8 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
   };
 
   const toggleSeleccionEstudiante = (estudiante) => {
-    if (estudiantesSeleccionados.some(est => est.estudiante_id === estudiante.estudiante_id)) {
-      setEstudiantesSeleccionados(estudiantesSeleccionados.filter(est => est.estudiante_id !== estudiante.estudiante_id));
+    if (estudiantesSeleccionados.some(est => est.alumno_id === estudiante.alumno_id)) {
+      setEstudiantesSeleccionados(estudiantesSeleccionados.filter(est => est.alumno_id !== estudiante.alumno_id));
     } else {
       setEstudiantesSeleccionados([...estudiantesSeleccionados, estudiante]);
     }
@@ -483,14 +475,14 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
               </div>
               <div className="lista-seleccion-estudiantes">
                 {estudiantesDisponibles.map(estudiante => (
-                  <div key={estudiante.estudiante_id} className="item-seleccion-estudiante">
+                  <div key={estudiante.alumno_id} className="item-seleccion-estudiante">
                     <label>
                       <input
                         type="checkbox"
-                        checked={estudiantesSeleccionados.some(est => est.estudiante_id === estudiante.estudiante_id)}
+                        checked={estudiantesSeleccionados.some(est => est.alumno_id === estudiante.alumno_id)}
                         onChange={() => toggleSeleccionEstudiante(estudiante)}
                       />
-                      <span>{estudiante.nombre} {estudiante.apellido}</span>
+                      <span>{estudiante.nombre}</span>
                     </label>
                   </div>
                 ))}
@@ -578,8 +570,8 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
                 </div>
                 <div className="lista-integrantes-equipo-vertical">
                   {equipo.estudiantes.map((est) => (
-                    <div key={est.estudiante_id} className="integrante-equipo-vertical">
-                      {est.nombre} {est.apellido}
+                    <div key={est.alumno_id} className="integrante-equipo-vertical">
+                      {est.nombre}
                     </div>
                   ))}
                 </div>
@@ -634,15 +626,15 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
             
             <div className="cuerpo-tabla-unificada">
               {estudiantesOrdenados.map((estudiante, indiceFila) => {
-                const faltas = calcularFaltas(estudiante.estudiante_id);
+                const faltas = calcularFaltas(estudiante.alumno_id);
                 const equipo = equipos.find(equipo => 
-                  equipo.estudiantes.some(est => est.estudiante_id === estudiante.estudiante_id)
+                  equipo.estudiantes.some(est => est.alumno_id === estudiante.alumno_id)
                 );
-                const fondoCombinado = obtenerFondoCombinado(estudiante.estudiante_id, equipo);
+                const fondoCombinado = obtenerFondoCombinado(estudiante.alumno_id, equipo);
                 
                 return (
                   <div 
-                    key={estudiante.estudiante_id} 
+                    key={estudiante.alumno_id} 
                     className={`fila-estudiante-unificada ${indiceFila % 2 === 0 ? 'par' : 'impar'}`}
                     style={{ background: fondoCombinado }}
                   >
@@ -650,7 +642,7 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
                     <div className="celda-estudiante-acciones">
                       <div className="celda-info-estudiante">
                         <div className="nombre-estudiante">
-                          {estudiante.nombre} {estudiante.apellido}
+                          {estudiante.nombre}
                           {faltas >= umbralAmarillo && (
                             <span 
                               className="indicador-faltas"
@@ -678,7 +670,7 @@ const GestionAsistencia = ({ estudiantes, diasClase, datosAsistencia, onCambioAs
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            onEliminarEstudiante(estudiante.estudiante_id);
+                            eliminarEstudiante(estudiante);
                           }}
                           title="Eliminar estudiante"
                         >

@@ -3,8 +3,6 @@ import { useApp } from '../contextos/AppContext';
 import Calendario from '../componentes/Calendario';
 import Reportes from '../componentes/Reportes';
 import DetalleGrupo from './DetalleGrupo';
-import { servicioclases } from '../servicios/serviciosGrupos';
-import { servicioEventos } from '../servicios/serviciosEventos';
 import '../estilos/Dashboard.css';
 import '../estilos/Calendario.css';
 import '../estilos/Reportes.css';
@@ -15,7 +13,6 @@ const Dashboard = ({ user, onLogout }) => {
   const [grupoSeleccionado, setGrupoSeleccionado] = useState(null);
   const [grupos, setGrupos] = useState([]);
   const [alerta, setAlerta] = useState(null);
-  const [loading, setLoading] = useState(false);
 
   // Efecto para alertas temporales
   useEffect(() => {
@@ -29,34 +26,26 @@ const Dashboard = ({ user, onLogout }) => {
 
   const cargarGrupos = async () => {
     try {
-      setLoading(true);
-      const data = await servicioclases.obtenerTodos();
-      // Filtrar grupos por profesor si es necesario
-      const gruposProfesor = data.filter(grupo => 
-        grupo.profesor_id === user.usuario_id
-      );
-      setGrupos(gruposProfesor);
-      dispatch({ type: 'SET_GRUPOS', payload: gruposProfesor });
+      const gruposGuardados = localStorage.getItem('aulanet_groups');
+      if (gruposGuardados) {
+        const gruposParsed = JSON.parse(gruposGuardados);
+        setGrupos(gruposParsed);
+        dispatch({ type: 'SET_GRUPOS', payload: gruposParsed });
+      }
     } catch (error) {
       console.error('Error cargando grupos:', error);
-      setAlerta({ tipo: 'error', mensaje: 'Error al cargar grupos' });
-    } finally {
-      setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (user?.usuario_id) {
-      cargarGrupos();
-    }
-  }, [user]);
+    cargarGrupos();
+  }, []);
 
   if (seccionActiva === 'detalle-grupo' && grupoSeleccionado) {
     return (
       <DetalleGrupo 
         grupo={grupoSeleccionado} 
         onVolver={() => setSeccionActiva('inicio')}
-        user={user}
       />
     );
   }
@@ -134,15 +123,10 @@ const Dashboard = ({ user, onLogout }) => {
         <header className="encabezado-principal">
           <div className="contenido-encabezado">
             <h1>¡Hola, {user?.nombre || 'Profesor'}!</h1>
-            {loading ? (
-              <p>Cargando...</p>
-            ) : (
-              <p>
-                {grupos.reduce((total, grupo) => {
-                  return total + (grupo.total_estudiantes || 0);
-                }, 0)} Estudiantes te esperan
-              </p>
-            )}
+            <p>{grupos.reduce((total, grupo) => {
+              const estudiantes = localStorage.getItem(`aulanet_students_${grupo.clase_id}`);
+              return total + (estudiantes ? JSON.parse(estudiantes).length : 0);
+            }, 0)} Estudiantes te esperan</p>
           </div>
         </header>
 
@@ -157,16 +141,15 @@ const Dashboard = ({ user, onLogout }) => {
               onCargarGrupos={cargarGrupos}
               onVerCalendario={() => setSeccionActiva('calendario')}
               onMostrarAlerta={setAlerta}
-              user={user}
             />
           )}
 
           {seccionActiva === 'calendario' && (
-            <Calendario grupos={grupos} user={user} />
+            <Calendario grupos={grupos} />
           )}
 
           {seccionActiva === 'reportes' && (
-            <Reportes grupos={grupos} user={user} />
+            <Reportes grupos={grupos} />
           )}
         </div>
       </div>
@@ -174,22 +157,18 @@ const Dashboard = ({ user, onLogout }) => {
   );
 };
 
-const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalendario, onMostrarAlerta, user }) => {
+const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalendario, onMostrarAlerta }) => {
   const [mostrarModalGrupo, setMostrarModalGrupo] = useState(false);
   const [mostrarModalEliminar, setMostrarModalEliminar] = useState(false);
   const [grupoAEliminar, setGrupoAEliminar] = useState(null);
   const [editandoGrupo, setEditandoGrupo] = useState(null);
   const [formularioGrupo, setFormularioGrupo] = useState({ 
     nombre: '', 
-    materia_nombre: '',
-    grado: '',
-    grupo: '',
-    fecha_inicio: '', 
-    fecha_fin: '', 
-    dias_clase: [] 
+    seccion: '', 
+    fechaInicio: '', 
+    fechaFin: '', 
+    diasClase: [] 
   });
-  const [proximosEventos, setProximosEventos] = useState([]);
-  const [loadingEventos, setLoadingEventos] = useState(false);
 
   // Calcular progreso del grupo basado en fechas
   const calcularProgreso = (grupo) => {
@@ -197,14 +176,17 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
     const fechaFin = new Date(grupo.fecha_fin);
     const hoy = new Date();
     
+    // Asegurarse de que las fechas sean válidas
     if (isNaN(fechaInicio.getTime()) || isNaN(fechaFin.getTime())) {
       return 0;
     }
     
+    // Si la fecha actual es anterior a la fecha de inicio
     if (hoy < fechaInicio) {
       return 0;
     }
     
+    // Si la fecha actual es posterior a la fecha de fin
     if (hoy > fechaFin) {
       return 100;
     }
@@ -216,54 +198,47 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
     return Math.round(progreso);
   };
 
-  // Obtener próximos eventos
-  useEffect(() => {
-    const obtenerEventos = async () => {
-      try {
-        setLoadingEventos(true);
-        const hoy = new Date();
-        const eventosTodos = [];
+  // Obtener próximos eventos (todos los eventos futuros)
+  const obtenerProximosEventos = () => {
+    const eventos = [];
+    const ahora = new Date();
+    // Establecer hora a 00:00:00 para comparar solo fechas
+    const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    
+    grupos.forEach(grupo => {
+      const claveCalendario = `aulanet_calendar_${grupo.clase_id}`;
+      const calendarioGuardado = localStorage.getItem(claveCalendario);
+      
+      if (calendarioGuardado) {
+        const eventosCalendario = JSON.parse(calendarioGuardado);
         
-        // Obtener eventos de cada grupo
-        for (const grupo of grupos) {
-          try {
-            const eventos = await servicioEventos.obtenerPorClase(grupo.clase_id);
-            eventosTodos.push(...eventos.filter(evento => 
-              new Date(evento.fecha_inicio) >= hoy
-            ));
-          } catch (error) {
-            console.error(`Error cargando eventos para grupo ${grupo.clase_id}:`, error);
+        eventosCalendario.forEach(evento => {
+          const fechaEvento = new Date(evento.fecha);
+          // Solo incluir eventos futuros (incluyendo hoy)
+          if (fechaEvento >= hoy) {
+            eventos.push({
+              ...evento,
+              grupo: grupo.grupo_nombre,
+              materia: grupo.materia_nombre
+            });
           }
-        }
-        
-        // Ordenar por fecha
-        setProximosEventos(
-          eventosTodos.sort((a, b) => 
-            new Date(a.fecha_inicio) - new Date(b.fecha_inicio)
-          ).slice(0, 5) // Mostrar solo 5 próximos
-        );
-      } catch (error) {
-        console.error('Error cargando eventos:', error);
-      } finally {
-        setLoadingEventos(false);
+        });
       }
-    };
+    });
+    
+    return eventos.sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
+  };
 
-    if (grupos.length > 0) {
-      obtenerEventos();
-    }
-  }, [grupos]);
+  const proximosEventos = obtenerProximosEventos();
 
   const manejarEditarGrupo = (grupo) => {
     setEditandoGrupo(grupo);
     setFormularioGrupo({
-      nombre: grupo.nombre || '',
-      materia_nombre: grupo.materia_nombre || '',
-      grado: grupo.grado || '',
-      grupo: grupo.grupo || '',
-      fecha_inicio: grupo.fecha_inicio || '',
-      fecha_fin: grupo.fecha_fin || '',
-      dias_clase: grupo.dias_clase || []
+      nombre: grupo.materia_nombre || '',
+      seccion: grupo.grupo_nombre || '',
+      fechaInicio: grupo.fecha_inicio || '',
+      fechaFin: grupo.fecha_fin || '',
+      diasClase: grupo.dias_clase || []
     });
     setMostrarModalGrupo(true);
   };
@@ -276,9 +251,18 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
   const confirmarEliminarGrupo = async () => {
     if (grupoAEliminar) {
       try {
-        await servicioclases.eliminar(grupoAEliminar.clase_id);
+        const gruposActualizados = grupos.filter(grupo => grupo.clase_id !== grupoAEliminar.clase_id);
+        localStorage.setItem('aulanet_groups', JSON.stringify(gruposActualizados));
+        
+        localStorage.removeItem(`aulanet_students_${grupoAEliminar.clase_id}`);
+        localStorage.removeItem(`aulanet_attendance_${grupoAEliminar.clase_id}`);
+        localStorage.removeItem(`aulanet_homework_${grupoAEliminar.clase_id}`);
+        localStorage.removeItem(`aulanet_exams_${grupoAEliminar.clase_id}`);
+        localStorage.removeItem(`aulanet_calendar_${grupoAEliminar.clase_id}`);
+        
         onCargarGrupos();
         onMostrarAlerta({ tipo: 'exito', mensaje: 'Grupo eliminado exitosamente' });
+        
       } catch (error) {
         console.error('Error:', error);
         onMostrarAlerta({ tipo: 'error', mensaje: 'Error al eliminar el grupo' });
@@ -294,56 +278,63 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
   };
 
   const manejarGuardarGrupo = async () => {
-    // Validaciones básicas
-    if (!formularioGrupo.materia_nombre.trim()) {
+    if (!formularioGrupo.nombre.trim()) {
       onMostrarAlerta({ tipo: 'error', mensaje: 'El nombre de la materia es requerido' });
       return;
     }
-    if (!formularioGrupo.nombre.trim()) {
-      onMostrarAlerta({ tipo: 'error', mensaje: 'El nombre del grupo es requerido' });
+    if (!formularioGrupo.seccion.trim()) {
+      onMostrarAlerta({ tipo: 'error', mensaje: 'La sección es requerida' });
       return;
     }
-    if (!formularioGrupo.fecha_inicio) {
+    if (!formularioGrupo.fechaInicio) {
       onMostrarAlerta({ tipo: 'error', mensaje: 'La fecha de inicio es requerida' });
       return;
     }
-    if (!formularioGrupo.fecha_fin) {
+    if (!formularioGrupo.fechaFin) {
       onMostrarAlerta({ tipo: 'error', mensaje: 'La fecha de fin es requerida' });
+      return;
+    }
+    if (formularioGrupo.diasClase.length === 0) {
+      onMostrarAlerta({ tipo: 'error', mensaje: 'Selecciona al menos un día de clase' });
       return;
     }
 
     try {
-      const datosGrupo = {
-        profesor_id: user.usuario_id,
-        nombre: formularioGrupo.nombre,
-        materia_nombre: formularioGrupo.materia_nombre,
-        grado: formularioGrupo.grado,
-        grupo: formularioGrupo.grupo,
-        fecha_inicio: formularioGrupo.fecha_inicio,
-        fecha_fin: formularioGrupo.fecha_fin,
-        dias_clase: formularioGrupo.dias_clase,
-        ciclo_id: 1 // Deberías obtener el ciclo activo de la BD
-      };
-
+      let gruposActualizados;
+      
       if (editandoGrupo) {
-        await servicioclases.actualizar(editandoGrupo.clase_id, datosGrupo);
+        gruposActualizados = grupos.map(grupo => 
+          grupo.clase_id === editandoGrupo.clase_id 
+            ? {
+                ...grupo,
+                grupo_nombre: formularioGrupo.seccion,
+                materia_nombre: formularioGrupo.nombre,
+                fecha_inicio: formularioGrupo.fechaInicio,
+                fecha_fin: formularioGrupo.fechaFin,
+                dias_clase: formularioGrupo.diasClase
+              }
+            : grupo
+        );
         onMostrarAlerta({ tipo: 'exito', mensaje: 'Grupo actualizado exitosamente' });
       } else {
-        await servicioclases.crear(datosGrupo);
+        const nuevoGrupo = {
+          clase_id: Date.now(),
+          grupo_nombre: formularioGrupo.seccion,
+          materia_nombre: formularioGrupo.nombre,
+          fecha_inicio: formularioGrupo.fechaInicio,
+          fecha_fin: formularioGrupo.fechaFin,
+          dias_clase: formularioGrupo.diasClase,
+          asistencia_promedio: 0,
+          progreso: 0
+        };
+        gruposActualizados = [...grupos, nuevoGrupo];
         onMostrarAlerta({ tipo: 'exito', mensaje: 'Grupo creado exitosamente' });
       }
       
+      localStorage.setItem('aulanet_groups', JSON.stringify(gruposActualizados));
       onCargarGrupos();
       
-      setFormularioGrupo({ 
-        nombre: '', 
-        materia_nombre: '',
-        grado: '',
-        grupo: '',
-        fecha_inicio: '', 
-        fecha_fin: '', 
-        dias_clase: [] 
-      });
+      setFormularioGrupo({ nombre: '', seccion: '', fechaInicio: '', fechaFin: '', diasClase: [] });
       setEditandoGrupo(null);
       setMostrarModalGrupo(false);
       
@@ -360,8 +351,6 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
           <h2>Panel de Inicio</h2>
           <p>Gestiona tus grupos y actividades académicas</p>
         </div>
-        <div className="icono-bienvenida">
-        </div>
       </div>
 
       <div className="contenedor-tarjetas-moderno">
@@ -373,19 +362,7 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
             </div>
             <button 
               className="boton-agregar-moderno"
-              onClick={() => {
-                setEditandoGrupo(null);
-                setFormularioGrupo({ 
-                  nombre: '', 
-                  materia_nombre: '',
-                  grado: '',
-                  grupo: '',
-                  fecha_inicio: '', 
-                  fecha_fin: '', 
-                  dias_clase: [] 
-                });
-                setMostrarModalGrupo(true);
-              }}
+              onClick={() => setMostrarModalGrupo(true)}
               onMouseEnter={(e) => e.target.style.transform = 'translateY(-2px)'}
               onMouseLeave={(e) => e.target.style.transform = 'translateY(0)'}
             >
@@ -416,7 +393,7 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
                   {grupos.map(grupo => (
                     <tr key={grupo.clase_id} className="fila-tabla-moderna">
                       <td className="celda-seccion-moderna">
-                        <div className="badge-seccion">{grupo.grupo || grupo.nombre}</div>
+                        <div className="badge-seccion">{grupo.grupo_nombre}</div>
                       </td>
                       <td className="celda-materia-moderna">
                         <strong>{grupo.materia_nombre}</strong>
@@ -479,11 +456,7 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
           </div>
           
           <div className="lista-eventos-moderna">
-            {loadingEventos ? (
-              <div className="sin-eventos-moderno">
-                <p>Cargando eventos...</p>
-              </div>
-            ) : proximosEventos.length === 0 ? (
+            {proximosEventos.length === 0 ? (
               <div className="sin-eventos-moderno">
                 <div className="icono-sin-eventos">
                   <img src="https://i.postimg.cc/T3bCKZ04/calendario-blanco.png" alt="Sin eventos" />
@@ -495,14 +468,13 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
               proximosEventos.map((evento, indice) => (
                 <div key={indice} className="item-evento-moderno">
                   <div className="indicador-fecha">
-                    <div className="dia">{new Date(evento.fecha_inicio).getDate()}</div>
-                    <div className="mes">{new Date(evento.fecha_inicio).toLocaleDateString('es-ES', { month: 'short' })}</div>
+                    <div className="dia">{new Date(evento.fecha).getDate()}</div>
+                    <div className="mes">{new Date(evento.fecha).toLocaleDateString('es-ES', { month: 'short' })}</div>
                   </div>
                   <div className="contenido-evento">
                     <div className="titulo-evento-moderno">{evento.titulo}</div>
-                    <div className="grupo-evento-moderno">
-                      {grupos.find(g => g.clase_id === evento.clase_id)?.nombre || 'General'}
-                    </div>
+                    <div className="grupo-evento-moderno">{evento.grupo} - {evento.materia}</div>
+                    <div className="tipo-evento">{evento.tipo || 'Evento'}</div>
                   </div>
                 </div>
               ))
@@ -532,15 +504,7 @@ const SeccionInicio = ({ grupos, onSeleccionarGrupo, onCargarGrupos, onVerCalend
           onCerrar={() => {
             setMostrarModalGrupo(false);
             setEditandoGrupo(null);
-            setFormularioGrupo({ 
-              nombre: '', 
-              materia_nombre: '',
-              grado: '',
-              grupo: '',
-              fecha_inicio: '', 
-              fecha_fin: '', 
-              dias_clase: [] 
-            });
+            setFormularioGrupo({ nombre: '', seccion: '', fechaInicio: '', fechaFin: '', diasClase: [] });
           }}
         />
       )}
@@ -579,46 +543,22 @@ const ModalGrupo = ({ formularioGrupo, setFormularioGrupo, editandoGrupo, onGuar
             <label>Nombre de la Materia:</label>
             <input
               type="text"
-              value={formularioGrupo.materia_nombre}
-              onChange={(e) => setFormularioGrupo({...formularioGrupo, materia_nombre: e.target.value})}
+              value={formularioGrupo.nombre}
+              onChange={(e) => setFormularioGrupo({...formularioGrupo, nombre: e.target.value})}
               placeholder="Ej: Matemáticas"
               className="entrada-moderna"
             />
           </div>
           
           <div className="grupo-formulario-moderno">
-            <label>Nombre del Grupo:</label>
+            <label>Sección (ID):</label>
             <input
               type="text"
-              value={formularioGrupo.nombre}
-              onChange={(e) => setFormularioGrupo({...formularioGrupo, nombre: e.target.value})}
-              placeholder="Ej: Matemáticas 3A"
+              value={formularioGrupo.seccion}
+              onChange={(e) => setFormularioGrupo({...formularioGrupo, seccion: e.target.value})}
+              placeholder="Ej: D07"
               className="entrada-moderna"
             />
-          </div>
-          
-          <div className="fila-formulario-moderna">
-            <div className="grupo-formulario-moderno">
-              <label>Grado:</label>
-              <input
-                type="text"
-                value={formularioGrupo.grado}
-                onChange={(e) => setFormularioGrupo({...formularioGrupo, grado: e.target.value})}
-                placeholder="Ej: 3"
-                className="entrada-moderna"
-              />
-            </div>
-            
-            <div className="grupo-formulario-moderno">
-              <label>Sección:</label>
-              <input
-                type="text"
-                value={formularioGrupo.grupo}
-                onChange={(e) => setFormularioGrupo({...formularioGrupo, grupo: e.target.value})}
-                placeholder="Ej: A"
-                className="entrada-moderna"
-              />
-            </div>
           </div>
           
           <div className="fila-formulario-moderna">
@@ -626,8 +566,8 @@ const ModalGrupo = ({ formularioGrupo, setFormularioGrupo, editandoGrupo, onGuar
               <label>Fecha de Inicio:</label>
               <input
                 type="date"
-                value={formularioGrupo.fecha_inicio}
-                onChange={(e) => setFormularioGrupo({...formularioGrupo, fecha_inicio: e.target.value})}
+                value={formularioGrupo.fechaInicio}
+                onChange={(e) => setFormularioGrupo({...formularioGrupo, fechaInicio: e.target.value})}
                 className="entrada-moderna"
               />
             </div>
@@ -636,8 +576,8 @@ const ModalGrupo = ({ formularioGrupo, setFormularioGrupo, editandoGrupo, onGuar
               <label>Fecha de Fin:</label>
               <input
                 type="date"
-                value={formularioGrupo.fecha_fin}
-                onChange={(e) => setFormularioGrupo({...formularioGrupo, fecha_fin: e.target.value})}
+                value={formularioGrupo.fechaFin}
+                onChange={(e) => setFormularioGrupo({...formularioGrupo, fechaFin: e.target.value})}
                 className="entrada-moderna"
               />
             </div>
@@ -686,7 +626,7 @@ const ModalConfirmacionEliminar = ({ grupo, onConfirmar, onCancelar }) => {
           <p>Estás a punto de eliminar el grupo:</p>
           <div className="info-grupo-eliminar">
             <strong>{grupo.materia_nombre}</strong>
-            <span>Sección: {grupo.grupo || grupo.nombre}</span>
+            <span>Sección: {grupo.grupo_nombre}</span>
           </div>
           <p className="advertencia-texto">
             Esta acción eliminará todos los datos asociados al grupo, incluyendo estudiantes, 

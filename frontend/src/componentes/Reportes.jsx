@@ -33,7 +33,7 @@ const Reportes = ({ grupos }) => {
         throw new Error('No se encontró token de autenticación. Por favor, inicia sesión nuevamente.');
       }
 
-      const response = await fetch(`/api/reportes/export/${tipoReporte}/${grupoSeleccionado.clase_id}?formato=pdf`, {
+      const response = await fetch(`/api/reportes/export/${tipoReporte}/${claseIdReal}?formato=pdf`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

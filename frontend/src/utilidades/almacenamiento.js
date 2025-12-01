@@ -1,35 +1,32 @@
-export const almacenamiento = {
-  obtener: (clave, valorPorDefecto = null) => {
-    try {
-      const item = localStorage.getItem(clave);
-      return item ? JSON.parse(item) : valorPorDefecto;
-    } catch (error) {
-      console.error(`Error leyendo ${clave} del almacenamiento:`, error);
-      return valorPorDefecto;
-    }
-  },
+// Colores y temas
+export const COLORS = {
+  primary: '#1C1F33',
+  secondary: '#3A506B',
+  accent: '#C0A062',
+  success: '#10B981',
+  warning: '#F59E0B',
+  danger: '#EF4444',
+  gray: '#6B7280',
+  light: '#F8F9FA'
+};
 
-  guardar: (clave, valor) => {
-    try {
-      localStorage.setItem(clave, JSON.stringify(valor));
-    } catch (error) {
-      console.error(`Error guardando ${clave} en almacenamiento:`, error);
-    }
-  },
+// Estados de asistencia
+export const ATTENDANCE_STATUS = {
+  PRESENT: 'presente',
+  LATE: 'tarde',
+  ABSENT: 'falto'
+};
 
-  eliminar: (clave) => {
-    try {
-      localStorage.removeItem(clave);
-    } catch (error) {
-      console.error(`Error eliminando ${clave} del almacenamiento:`, error);
-    }
-  },
+// Días de la semana
+export const DAYS_OF_WEEK = [
+  'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'
+];
 
-  limpiarTodo: () => {
-    try {
-      localStorage.clear();
-    } catch (error) {
-      console.error('Error limpiando almacenamiento:', error);
-    }
-  }
+// Tipos de eventos
+export const EVENT_TYPES = {
+  EXAM: 'examen',
+  HOMEWORK: 'tarea',
+  PROJECT: 'proyecto',
+  MEETING: 'reunion',
+  HOLIDAY: 'feriado'
 };

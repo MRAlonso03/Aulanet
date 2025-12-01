@@ -66,8 +66,10 @@ const GestionExamenes = ({ estudiantes, datosExamenes, onAgregarExamen, onCalifi
   }, [manejarScrollRueda]);
 
   const manejarEliminarExamen = (examenId, tituloExamen) => {
-    onEliminarExamen(examenId);
-    setAlerta({ tipo: 'exito', mensaje: `Examen "${tituloExamen}" eliminado exitosamente` });
+    if (window.confirm(`¿Estás seguro de que quieres eliminar el examen "${tituloExamen}"?`)) {
+      onEliminarExamen(examenId);
+      setAlerta({ tipo: 'exito', mensaje: `Examen "${tituloExamen}" eliminado exitosamente` });
+    }
   };
 
   // Función para determinar el color de fondo según la calificación

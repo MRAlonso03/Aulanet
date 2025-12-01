@@ -1,382 +1,339 @@
 import React, { useState, useEffect } from 'react';
-import { servicioEventos } from '../servicios/serviciosEventos'; // Importar servicio
 import '../estilos/Calendario.css';
+import '../estilos/Globales.css';
 
-const Calendario = ({ grupos, user }) => {
+const Calendario = ({ grupos }) => {
+  const [fechaActual, setFechaActual] = useState(new Date());
   const [eventos, setEventos] = useState([]);
-  const [mesActual, setMesActual] = useState(new Date().getMonth());
-  const [anioActual, setAnioActual] = useState(new Date().getFullYear());
-  const [eventosFiltrados, setEventosFiltrados] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-
-  // Estados para modal de agregar evento
-  const [mostrarModal, setMostrarModal] = useState(false);
-  const [nuevoEvento, setNuevoEvento] = useState({
-    titulo: '',
-    descripcion: '',
-    fecha_inicio: '',
-    tipo_evento: 'general',
-    clase_id: ''
+  const [mostrarModalEvento, setMostrarModalEvento] = useState(false);
+  const [fechaSeleccionada, setFechaSeleccionada] = useState(null);
+  const [eventoSeleccionado, setEventoSeleccionado] = useState(null);
+  const [mostrarModalEliminar, setMostrarModalEliminar] = useState(false);
+  const [alerta, setAlerta] = useState({ mostrar: false, mensaje: '', tipo: '' });
+  const [formularioEvento, setFormularioEvento] = useState({ 
+    titulo: '', 
+    grupo: '',
+    fecha: ''
   });
 
-  // Cargar eventos
-  const cargarEventos = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      
-      // Usar el servicio de eventos en lugar de fetch directo
-      const eventosData = await servicioEventos.obtenerTodos();
-      setEventos(eventosData);
-      
-      // Filtrar eventos para el mes actual por defecto
-      const eventosMesActual = eventosData.filter(evento => {
-        const fechaEvento = new Date(evento.fecha_inicio);
-        return fechaEvento.getMonth() === mesActual && 
-               fechaEvento.getFullYear() === anioActual;
-      });
-      setEventosFiltrados(eventosMesActual);
-      
-    } catch (error) {
-      console.error('Error cargando eventos:', error);
-      setError('No se pudieron cargar los eventos');
-      setEventos([]);
-      setEventosFiltrados([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Cargar eventos al montar el componente
-  useEffect(() => {
-    cargarEventos();
-  }, []);
-
-  // Filtrar eventos cuando cambia el mes/año
-  useEffect(() => {
-    const eventosMesActual = eventos.filter(evento => {
-      const fechaEvento = new Date(evento.fecha_inicio);
-      return fechaEvento.getMonth() === mesActual && 
-             fechaEvento.getFullYear() === anioActual;
-    });
-    setEventosFiltrados(eventosMesActual);
-  }, [mesActual, anioActual, eventos]);
-
-  // Navegación de meses
-  const mesAnterior = () => {
-    if (mesActual === 0) {
-      setMesActual(11);
-      setAnioActual(anioActual - 1);
-    } else {
-      setMesActual(mesActual - 1);
-    }
-  };
-
-  const mesSiguiente = () => {
-    if (mesActual === 11) {
-      setMesActual(0);
-      setAnioActual(anioActual + 1);
-    } else {
-      setMesActual(mesActual + 1);
-    }
-  };
-
-  // Función para agregar evento
-  const agregarEvento = async () => {
-    try {
-      if (!nuevoEvento.titulo || !nuevoEvento.fecha_inicio || !nuevoEvento.clase_id) {
-        alert('Por favor complete todos los campos obligatorios');
-        return;
-      }
-
-      setLoading(true);
-      
-      // Formatear la fecha para incluir hora actual si no tiene
-      let fechaFormateada = nuevoEvento.fecha_inicio;
-      if (!fechaFormateada.includes('T')) {
-        fechaFormateada += 'T12:00:00'; // Hora por defecto
-      }
-
-      const eventoData = {
-        ...nuevoEvento,
-        fecha_inicio: fechaFormateada,
-        usuario_id: user.id || 1 // Ajustar según tu estructura de usuario
-      };
-
-      // Usar servicio para crear evento
-      await servicioEventos.crear(eventoData);
-      
-      // Recargar eventos
-      await cargarEventos();
-      
-      // Cerrar modal y resetear formulario
-      setMostrarModal(false);
-      setNuevoEvento({
-        titulo: '',
-        descripcion: '',
-        fecha_inicio: '',
-        tipo_evento: 'general',
-        clase_id: ''
-      });
-      
-    } catch (error) {
-      console.error('Error agregando evento:', error);
-      alert('Error al agregar el evento');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Manejar cambios en el formulario
-  const manejarCambioFormulario = (e) => {
-    const { name, value } = e.target;
-    setNuevoEvento(prev => ({
-      ...prev,
-      [name]: value
-    }));
-  };
-
-  // Nombres de meses
-  const nombresMeses = [
+  const meses = [
     'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
     'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
   ];
 
-  // Tipos de eventos con colores
-  const coloresEventos = {
-    general: '#3498db',
-    clase: '#2ecc71',
-    examen: '#e74c3c',
-    tarea: '#f39c12',
-    festivo: '#9b59b6',
-    suspension: '#95a5a6',
-    reunion: '#1abc9c',
-    vacaciones: '#e67e22'
+  const dias = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+  // Mostrar alerta moderna
+  const mostrarAlerta = (mensaje, tipo = 'exito') => {
+    setAlerta({ mostrar: true, mensaje, tipo });
+    setTimeout(() => {
+      setAlerta({ mostrar: false, mensaje: '', tipo: '' });
+    }, 3000);
+  };
+
+  const obtenerDiasEnMes = (fecha) => {
+    return new Date(fecha.getFullYear(), fecha.getMonth() + 1, 0).getDate();
+  };
+
+  const obtenerPrimerDiaDelMes = (fecha) => {
+    return new Date(fecha.getFullYear(), fecha.getMonth(), 1).getDay();
+  };
+
+  const cargarEventos = () => {
+    const todosEventos = [];
+    grupos.forEach(grupo => {
+      const claveCalendario = `aulanet_calendar_${grupo.clase_id}`;
+      const calendarioGuardado = localStorage.getItem(claveCalendario);
+      if (calendarioGuardado) {
+        const eventosGrupo = JSON.parse(calendarioGuardado);
+        eventosGrupo.forEach(evento => {
+          todosEventos.push({ 
+            ...evento, 
+            grupo: grupo.grupo_nombre,
+            materia: grupo.materia_nombre,
+            grupoId: grupo.clase_id
+          });
+        });
+      }
+    });
+    setEventos(todosEventos);
+  };
+
+  useEffect(() => {
+    cargarEventos();
+  }, [grupos]);
+
+  const guardarEvento = () => {
+    if (!formularioEvento.titulo.trim()) {
+      mostrarAlerta('Por favor ingresa el título del evento', 'error');
+      return;
+    }
+
+    if (!formularioEvento.fecha) {
+      mostrarAlerta('Por favor selecciona una fecha', 'error');
+      return;
+    }
+
+    const grupoSeleccionado = grupos.find(g => g.grupo_nombre === formularioEvento.grupo);
+    if (!grupoSeleccionado) {
+      mostrarAlerta('Por favor selecciona un grupo', 'error');
+      return;
+    }
+
+    const nuevoEvento = {
+      id: Date.now(),
+      titulo: formularioEvento.titulo.trim(),
+      fecha: formularioEvento.fecha, 
+      materia: grupoSeleccionado.materia_nombre
+    };
+
+    const claveCalendario = `aulanet_calendar_${grupoSeleccionado.clase_id}`;
+    const eventosExistentes = JSON.parse(localStorage.getItem(claveCalendario) || '[]');
+    const eventosActualizados = [...eventosExistentes, nuevoEvento];
+    localStorage.setItem(claveCalendario, JSON.stringify(eventosActualizados));
+    
+    cargarEventos();
+    setMostrarModalEvento(false);
+    setFormularioEvento({ titulo: '', grupo: '', fecha: '' });
+    mostrarAlerta('Evento agregado correctamente');
+  };
+
+  const eliminarEvento = () => {
+    if (!eventoSeleccionado) return;
+
+    const claveCalendario = `aulanet_calendar_${eventoSeleccionado.grupoId}`;
+    const eventosExistentes = JSON.parse(localStorage.getItem(claveCalendario) || '[]');
+    const eventosActualizados = eventosExistentes.filter(evento => evento.id !== eventoSeleccionado.id);
+    
+    localStorage.setItem(claveCalendario, JSON.stringify(eventosActualizados));
+    cargarEventos();
+    setMostrarModalEliminar(false);
+    setEventoSeleccionado(null);
+    mostrarAlerta('Evento eliminado correctamente');
+  };
+
+const generarCalendario = () => {
+  const diasEnMes = obtenerDiasEnMes(fechaActual);
+  const primerDia = obtenerPrimerDiaDelMes(fechaActual);
+  const calendario = [];
+
+  const mesAnterior = new Date(fechaActual.getFullYear(), fechaActual.getMonth() - 1, 1);
+  const diasEnMesAnterior = obtenerDiasEnMes(mesAnterior);
+
+  for (let i = primerDia - 1; i >= 0; i--) {
+    calendario.push({
+      fecha: new Date(mesAnterior.getFullYear(), mesAnterior.getMonth(), diasEnMesAnterior - i),
+      esMesActual: false,
+      eventos: []
+    });
+  }
+
+  for (let i = 1; i <= diasEnMes; i++) {
+    const fecha = new Date(fechaActual.getFullYear(), fechaActual.getMonth(), i);
+    
+    const fechaStr = `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
+    
+    const eventosDia = eventos.filter(evento => {
+      return evento.fecha === fechaStr;
+    });
+    
+    calendario.push({
+      fecha,
+      esMesActual: true,
+      eventos: eventosDia
+    });
+  }
+
+  const totalCeldas = 42;
+  const mesSiguiente = new Date(fechaActual.getFullYear(), fechaActual.getMonth() + 1, 1);
+  let contadorDias = 1;
+
+  while (calendario.length < totalCeldas) {
+    calendario.push({
+      fecha: new Date(mesSiguiente.getFullYear(), mesSiguiente.getMonth(), contadorDias),
+      esMesActual: false,
+      eventos: []
+    });
+    contadorDias++;
+  }
+
+  return calendario;
+};
+
+  const manejarClickFecha = (fecha) => {
+    const fechaStr = `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
+  
+    setFechaSeleccionada(fecha);
+    setFormularioEvento(prev => ({
+        ...prev,
+        fecha: fechaStr
+    }));
+    setMostrarModalEvento(true);
+  };
+
+  const manejarClickEvento = (evento, e) => {
+    e.stopPropagation();
+    setEventoSeleccionado(evento);
+    setMostrarModalEliminar(true);
+  };
+
+  const diasCalendario = generarCalendario();
+  const semanas = [];
+  
+  for (let i = 0; i < diasCalendario.length; i += 7) {
+    semanas.push(diasCalendario.slice(i, i + 7));
+  }
+
+  const navegarMes = (direccion) => {
+    setFechaActual(prev => {
+      const nuevaFecha = new Date(prev);
+      nuevaFecha.setMonth(prev.getMonth() + direccion);
+      return nuevaFecha;
+    });
+  };
+
+  const formatearFechaParaInput = (fecha) => {
+    if (!fecha) return '';
+    return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
   };
 
   return (
-    <div className="contenedor-calendario">
-      <div className="encabezado-calendario">
-        <h2>Calendario Académico</h2>
-        <p>Gestiona y visualiza todos los eventos programados</p>
+    <div className="seccion-calendario">
+      {/* Alerta moderna */}
+      {alerta.mostrar && (
+        <div className={`alerta-moderna ${alerta.tipo}`}>
+          <span className="texto-alerta">{alerta.mensaje}</span>
+          <button 
+            className="cerrar-alerta"
+            onClick={() => setAlerta({ mostrar: false, mensaje: '', tipo: '' })}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      <div className="encabezado-seccion">
+        <h2>Calendario Escolar</h2>
         <button 
-          onClick={() => setMostrarModal(true)} 
           className="boton-agregar-evento"
+          onClick={() => {
+            const hoy = new Date();
+            setFechaSeleccionada(hoy);
+            setFormularioEvento({ 
+              titulo: '', 
+              grupo: '', 
+              fecha: formatearFechaParaInput(hoy)
+            });
+            setMostrarModalEvento(true);
+          }}
         >
           + Agregar Evento
         </button>
       </div>
 
-      {/* Controles del calendario - solo navegación de meses */}
       <div className="controles-calendario">
-        <div className="navegacion-meses">
-          <button onClick={mesAnterior} className="boton-navegacion">
-            ← Mes anterior
-          </button>
-          <h3>{nombresMeses[mesActual]} {anioActual}</h3>
-          <button onClick={mesSiguiente} className="boton-navegacion">
-            Mes siguiente →
-          </button>
-        </div>
-
-        <button onClick={cargarEventos} className="boton-refrescar">
-          ↻ Actualizar
-        </button>
+        <button onClick={() => navegarMes(-1)}>‹</button>
+        <h3>
+          {meses[fechaActual.getMonth()]} {fechaActual.getFullYear()}
+        </h3>
+        <button onClick={() => navegarMes(1)}>›</button>
       </div>
 
-      {/* Estado de carga/error */}
-      {loading && (
-        <div className="estado-carga">
-          <div className="spinner"></div>
-          <p>Cargando eventos...</p>
-        </div>
-      )}
-
-      {error && (
-        <div className="error-calendario">
-          <p>{error}</p>
-          <button onClick={cargarEventos}>Reintentar</button>
-        </div>
-      )}
-
-      {/* Lista de eventos */}
-      <div className="lista-eventos-calendario">
-        {eventosFiltrados.length === 0 && !loading ? (
-          <div className="sin-eventos">
-            <p>No hay eventos programados para {nombresMeses[mesActual]} {anioActual}</p>
-          </div>
-        ) : (
-          eventosFiltrados.map((evento, index) => {
-            const fechaEvento = new Date(evento.fecha_inicio);
-            const grupo = grupos.find(g => g.clase_id === evento.clase_id);
-            
-            return (
-              <div 
-                key={index} 
-                className="evento-calendario"
-                style={{
-                  borderLeftColor: coloresEventos[evento.tipo_evento] || '#3498db'
-                }}
-              >
-                <div className="fecha-evento">
-                  <div className="dia-evento">{fechaEvento.getDate()}</div>
-                  <div className="mes-evento">
-                    {fechaEvento.toLocaleDateString('es-ES', { month: 'short' })}
-                  </div>
+      <div className="cuadricula-calendario">
+        {dias.map(dia => (
+          <div key={dia} className="encabezado-dia-calendario">{dia}</div>
+        ))}
+        
+        {diasCalendario.map((dia, indice) => (
+          <div
+            key={indice}
+            className={`dia-calendario ${dia.esMesActual ? 'mes-actual' : 'otro-mes'} ${
+              dia.fecha.toDateString() === new Date().toDateString() ? 'hoy' : ''
+            }`}
+            onClick={() => dia.esMesActual && manejarClickFecha(dia.fecha)}
+          >
+            <div className="numero-dia">{dia.fecha.getDate()}</div>
+            <div className="eventos-dia">
+              {dia.eventos.map(evento => (
+                <div 
+                  key={evento.id} 
+                  className="marcador-evento"
+                  onClick={(e) => manejarClickEvento(evento, e)}
+                  title={`Clic para eliminar: ${evento.titulo}`}
+                >
+                  {evento.titulo}
                 </div>
-                
-                <div className="detalles-evento">
-                  <h4>{evento.titulo}</h4>
-                  <p>{evento.descripcion}</p>
-                  <div className="meta-evento">
-                    <span className="tipo-evento" style={{
-                      backgroundColor: coloresEventos[evento.tipo_evento] || '#3498db'
-                    }}>
-                      {evento.tipo_evento}
-                    </span>
-                    <span className="grupo-evento">
-                      {grupo ? `${grupo.grupo || grupo.nombre} - ${grupo.materia_nombre}` : 'General'}
-                    </span>
-                    <span className="hora-evento">
-                      {fechaEvento.toLocaleTimeString('es-ES', { 
-                        hour: '2-digit', 
-                        minute: '2-digit' 
-                      })}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {/* Resumen */}
-      <div className="resumen-calendario">
-        <h4>Resumen del Mes</h4>
-        <div className="estadisticas">
-          <div className="estadistica">
-            <span className="numero">{eventosFiltrados.length}</span>
-            <span className="label">Eventos totales</span>
+              ))}
+            </div>
           </div>
-          <div className="estadistica">
-            <span className="numero">
-              {eventosFiltrados.filter(e => e.tipo_evento === 'examen').length}
-            </span>
-            <span className="label">Exámenes</span>
-          </div>
-          <div className="estadistica">
-            <span className="numero">
-              {eventosFiltrados.filter(e => e.tipo_evento === 'tarea').length}
-            </span>
-            <span className="label">Tareas</span>
-          </div>
-        </div>
+        ))}
       </div>
 
       {/* Modal para agregar evento */}
-      {mostrarModal && (
-        <div className="modal-overlay">
-          <div className="modal-contenido">
-            <div className="modal-encabezado">
-              <h3>Agregar Nuevo Evento</h3>
-              <button 
-                onClick={() => setMostrarModal(false)} 
-                className="cerrar-modal"
-              >
-                ×
-              </button>
+      {mostrarModalEvento && (
+        <div className="superposicion-modal">
+          <div className="modal">
+            <h3>Agregar Evento</h3>
+            <div className="grupo-formulario">
+              <label>Título del Evento *:</label>
+              <input
+                type="text"
+                value={formularioEvento.titulo}
+                onChange={(e) => setFormularioEvento({...formularioEvento, titulo: e.target.value})}
+                placeholder="Ej: Examen Parcial"
+                className="entrada-texto"
+              />
             </div>
-            
-            <div className="modal-cuerpo">
-              <div className="formulario-grupo">
-                <label>Título *</label>
-                <input
-                  type="text"
-                  name="titulo"
-                  value={nuevoEvento.titulo}
-                  onChange={manejarCambioFormulario}
-                  placeholder="Título del evento"
-                  required
-                />
-              </div>
+            <div className="grupo-formulario">
+              <label>Grupo:</label>
+              <select
+                value={formularioEvento.grupo}
+                onChange={(e) => setFormularioEvento({...formularioEvento, grupo: e.target.value})}
+                className="entrada-select"
+              >
+                <option value="">Selecciona un grupo</option>
+                {grupos.map(grupo => (
+                  <option key={grupo.clase_id} value={grupo.grupo_nombre}>
+                    {grupo.grupo_nombre} - {grupo.materia_nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grupo-formulario">
+              <label>Fecha *:</label>
+              <input
+                type="date"
+                value={formularioEvento.fecha}
+                onChange={(e) => setFormularioEvento({...formularioEvento, fecha: e.target.value})}
+                className="entrada-fecha"
+              />
+            </div>
+            <div className="acciones-modal">
+              <button onClick={() => setMostrarModalEvento(false)}>Cancelar</button>
+              <button onClick={guardarEvento} className="primario">Guardar Evento</button>
+            </div>
+          </div>
+        </div>
+      )}
 
-              <div className="formulario-grupo">
-                <label>Descripción</label>
-                <textarea
-                  name="descripcion"
-                  value={nuevoEvento.descripcion}
-                  onChange={manejarCambioFormulario}
-                  placeholder="Descripción del evento"
-                  rows="3"
-                />
-              </div>
-
-              <div className="formulario-columnas">
-                <div className="formulario-grupo">
-                  <label>Fecha *</label>
-                  <input
-                    type="date"
-                    name="fecha_inicio"
-                    value={nuevoEvento.fecha_inicio}
-                    onChange={manejarCambioFormulario}
-                    required
-                  />
-                </div>
-
-                <div className="formulario-grupo">
-                  <label>Tipo de Evento *</label>
-                  <select
-                    name="tipo_evento"
-                    value={nuevoEvento.tipo_evento}
-                    onChange={manejarCambioFormulario}
-                    required
-                  >
-                    <option value="general">General</option>
-                    <option value="clase">Clase</option>
-                    <option value="examen">Examen</option>
-                    <option value="tarea">Tarea</option>
-                    <option value="reunion">Reunión</option>
-                    <option value="festivo">Festivo</option>
-                    <option value="suspension">Suspensión</option>
-                    <option value="vacaciones">Vacaciones</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="formulario-grupo">
-                <label>Grupo *</label>
-                <select
-                  name="clase_id"
-                  value={nuevoEvento.clase_id}
-                  onChange={manejarCambioFormulario}
-                  required
-                >
-                  <option value="">Seleccione un grupo</option>
-                  {grupos.map(grupo => (
-                    <option key={grupo.clase_id} value={grupo.clase_id}>
-                      {grupo.grupo || grupo.nombre} - {grupo.materia_nombre}
-                    </option>
-                  ))}
-                </select>
+      {/* Modal para eliminar evento */}
+      {mostrarModalEliminar && eventoSeleccionado && (
+        <div className="superposicion-modal">
+          <div className="modal modal-eliminar">
+            <h3>Eliminar Evento</h3>
+            <div className="contenido-eliminar">
+              <p>¿Estás seguro de que quieres eliminar el evento?</p>
+              <div className="info-evento">
+                <strong>{eventoSeleccionado.titulo}</strong>
+                <br />
+                <span>{eventoSeleccionado.grupo} - {eventoSeleccionado.materia}</span>
+                <br />
+                <span>{new Date(eventoSeleccionado.fecha + 'T00:00:00').toLocaleDateString('es-ES')}</span>
               </div>
             </div>
-
-            <div className="modal-pie">
-              <button 
-                onClick={() => setMostrarModal(false)} 
-                className="boton-secundario"
-              >
-                Cancelar
-              </button>
-              <button 
-                onClick={agregarEvento} 
-                className="boton-primario"
-                disabled={loading}
-              >
-                {loading ? 'Guardando...' : 'Guardar Evento'}
-              </button>
+            <div className="acciones-modal">
+              <button onClick={() => setMostrarModalEliminar(false)}>Cancelar</button>
+              <button onClick={eliminarEvento} className="peligro">Eliminar Evento</button>
             </div>
           </div>
         </div>
